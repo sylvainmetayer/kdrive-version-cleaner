@@ -376,6 +376,8 @@ impl App {
         self.explorer_state = TableState::default();
         self.top_state = TableState::default();
         self.search_results.clear();
+        // Avant refresh : le journal affiché reflète les lignes closes.
+        let interrupted = self.db.close_pending(drive_id)?;
         self.refresh()?;
         let scanned_at = self.drive.as_ref().and_then(|d| d.scanned_at);
         match scanned_at {
@@ -388,6 +390,13 @@ impl App {
                 );
             }
             Some(_) => {}
+        }
+        // Prime sur le reste : un DELETE a pu être appliqué sans que son issue soit connue.
+        if interrupted > 0 {
+            self.status = format!(
+                "Attention : {interrupted} suppression(s) interrompue(s) lors d'une session \
+                 précédente, issue inconnue. Voir l'onglet Journal (5)."
+            );
         }
         Ok(())
     }
@@ -1100,7 +1109,7 @@ impl App {
                     e.version_id.to_string(),
                     crate::ui::fmt_date(e.version_created_at),
                     e.size.to_string(),
-                    if e.ok { "supprimée" } else { "échec" }.to_string(),
+                    crate::ui::log_status(e).1.to_string(),
                     csv_text(e.error.as_deref().unwrap_or_default()),
                 ])?;
             }

@@ -95,9 +95,11 @@ Pour nettoyer :
 
    Pour une sélection manuelle, ouvrez les versions d'un fichier (`Entrée`), cochez-les avec `Espace`, puis appuyez sur `c`.
 3. Un **aperçu** affiche les versions concernées et l'espace libéré. À ce stade, rien n'est encore supprimé.
-4. Pour confirmer, tapez `oui`. Les versions sont alors supprimées une par une, et chaque suppression est inscrite au journal. `Échap` interrompt l'opération.
+4. Pour confirmer, tapez `oui`. Les versions sont alors supprimées une par une, et chaque suppression est inscrite au journal avant d'être envoyée, puis complétée par son résultat. `Échap` interrompt l'opération.
 
-L'outil ne supprime jamais la version courante, ni une version marquée « conservée pour toujours ».
+L'outil ne supprime jamais la version courante, ni une version marquée « conservée pour toujours ». L'aperçu relit toujours la liste des versions dans kDrive, et si plus de 5 minutes séparent cette lecture d'une suppression (gros lot, aperçu laissé ouvert), la liste du fichier est relue juste avant : une version protégée entre-temps est écartée et signalée dans le bilan.
+
+Si kdvc est interrompu pendant une suppression (terminal fermé, coupure), la ligne du journal reste marquée « inconnu » : la version a pu être supprimée ou non. C'est signalé au démarrage suivant.
 
 ## Fonctionnement
 
