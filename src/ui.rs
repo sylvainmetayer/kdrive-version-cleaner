@@ -493,6 +493,16 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
     );
 }
 
+/// Statut d'une ligne du journal : libellé court (tableau) et long (export CSV).
+/// Une intention restée sans issue n'est ni un succès ni un échec.
+pub fn log_status(e: &crate::db::LogEntry) -> (&'static str, &'static str) {
+    match (e.ok, e.pending) {
+        (true, _) => ("ok", "supprimée"),
+        (false, true) => ("inconnu", "issue inconnue"),
+        (false, false) => ("échec", "échec"),
+    }
+}
+
 fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
     let ok = app.log.iter().filter(|e| e.ok).count();
     let freed: i64 = app.log.iter().filter(|e| e.ok).map(|e| e.size).sum();
@@ -504,10 +514,10 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
     let rows = app.log.iter().map(|e| {
         Row::new(vec![
             Cell::from(fmt_date(e.ts)),
-            Cell::from(if e.ok { "ok" } else { "échec" }).fg(if e.ok {
-                Color::Green
-            } else {
-                DANGER
+            Cell::from(log_status(e).0).fg(match (e.ok, e.pending) {
+                (true, _) => Color::Green,
+                (false, true) => Color::Yellow,
+                (false, false) => DANGER,
             }),
             Cell::from(e.path.clone()),
             Cell::from(fmt_date(e.version_created_at)),
@@ -519,7 +529,7 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
         rows,
         [
             Constraint::Length(16),
-            Constraint::Length(6),
+            Constraint::Length(7),
             Constraint::Min(20),
             Constraint::Length(16),
             Constraint::Length(10),
@@ -951,7 +961,13 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
         80,
         12,
         "Terminé",
-        if s.failed > 0 { DANGER } else { Color::Green },
+        if s.failed > 0 || s.stopped.is_some() {
+            DANGER
+        } else if s.skipped > 0 {
+            Color::Yellow
+        } else {
+            Color::Green
+        },
     );
     let mut lines = vec![
         Line::from(format!(
@@ -966,6 +982,15 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
     }
     if let Some(stopped) = &s.stopped {
         lines.push(Line::from(stopped.as_str()).fg(DANGER));
+    }
+    if s.skipped > 0 {
+        lines.push(
+            Line::from(format!(
+                "{} version(s) écartée(s) sans suppression (liste relue) :",
+                s.skipped
+            ))
+            .fg(Color::Yellow),
+        );
     }
     if s.failed > 0 {
         lines.push(Line::from(format!("{} échec(s) :", s.failed)).fg(DANGER));

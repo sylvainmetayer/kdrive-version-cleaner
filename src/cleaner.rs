@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +20,8 @@ pub struct PlannedDeletion {
     pub version_id: i64,
     pub created_at: i64,
     pub size: i64,
+    /// Date de la lecture de `/versions` qui a placé cette version dans le plan.
+    pub listed_at: i64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +41,9 @@ pub struct Plan {
 pub struct ExecSummary {
     pub deleted: usize,
     pub failed: usize,
+    /// Versions du plan écartées à l'exécution, sans DELETE : la liste relue ne
+    /// permettait plus de les supprimer (ou n'a pas pu être relue).
+    pub skipped: usize,
     pub freed: i64,
     pub cancelled: bool,
     /// Raison de l'arrêt anticipé du lot (token refusé, échecs en série).
@@ -50,6 +55,15 @@ pub type Cancel = Arc<AtomicBool>;
 
 /// Au-delà, une liste de versions en cache est rechargée depuis l'API.
 const VERSIONS_TTL_SECS: i64 = 3600;
+
+/// Âge maximal de la liste `/versions` sur laquelle repose un DELETE. Au-delà,
+/// `execute` relit la liste du fichier avant d'y supprimer quoi que ce soit : une
+/// version marquée « conserver » ou devenue courante depuis l'aperçu est écartée.
+///
+/// Un lot confirmé aussitôt ne coûte donc aucune requête de plus. Un gros lot (ou
+/// un aperçu laissé ouvert) coûte au plus une lecture par fichier, soit une
+/// requête de plus par fichier sous la limite de 60 requêtes/min.
+pub const PLAN_MAX_AGE_SECS: i64 = 300;
 
 /// Au-delà de ce nombre de fichiers en échec d'affilée, le reste du lot n'est pas tenté.
 const MAX_CONSECUTIVE_FAILED_FILES: usize = 5;
@@ -65,8 +79,21 @@ pub async fn load_versions(
     if let Some(v) = db.cached_versions(drive_id, file_id, now - VERSIONS_TTL_SECS)? {
         return Ok(v);
     }
+    fetch_versions(client, db, drive_id, file_id).await
+}
+
+/// Versions d'un fichier lues dans l'API, sans consulter le cache (qui est mis à jour).
+///
+/// L'aperçu d'un nettoyage passe par ici : une version marquée « conserver » dans
+/// kDrive après un premier chargement ne doit pas entrer dans le plan.
+pub async fn fetch_versions(
+    client: &Client,
+    db: &mut Db,
+    drive_id: i64,
+    file_id: i64,
+) -> Result<Vec<crate::api::Version>> {
     let versions = client.list_versions(drive_id, file_id).await?;
-    db.save_versions(drive_id, file_id, &versions, now)?;
+    db.save_versions(drive_id, file_id, &versions, now())?;
     db.sync_version_count(drive_id, file_id, &versions)?;
     Ok(versions)
 }
@@ -101,7 +128,8 @@ pub async fn prepare(
                 break;
             }
             let _ = tx.send(AppEvent::PrepareProgress { done: i, total });
-            let versions = match load_versions(&client, &mut db, drive_id, entry.id).await {
+            let listed_at = crate::now();
+            let versions = match fetch_versions(&client, &mut db, drive_id, entry.id).await {
                 Ok(v) => v,
                 Err(e) => {
                     plan.errors.push(format!("{} : {e:#}", entry.path));
@@ -128,6 +156,7 @@ pub async fn prepare(
                     version_id: v.id,
                     created_at: v.created_at,
                     size: v.size,
+                    listed_at,
                 });
             }
         }
@@ -184,55 +213,117 @@ async fn deleted_on_server(
     Ok(true)
 }
 
-/// Supprime les versions d'un plan validé, en journalisant chaque suppression.
-pub async fn execute(
+/// Dernière relecture de la liste d'un fichier pendant l'exécution.
+struct Recheck {
+    at: i64,
+    /// Versions encore supprimables, ou l'erreur de la relecture.
+    deletable: Result<HashSet<i64>, String>,
+}
+
+/// Ce qu'une tentative impose à la suite du lot.
+#[derive(Default)]
+struct Flags {
+    unauthorized: bool,
+    /// Le journal n'a pas pu être écrit : plus aucune suppression ne doit partir.
+    journal_down: bool,
+}
+
+struct Run {
     client: Client,
-    db_path: PathBuf,
+    db: Db,
     drive_id: i64,
-    plan: Plan,
-    tx: UnboundedSender<AppEvent>,
     cancel: Cancel,
-) {
-    let mut summary = ExecSummary::default();
-    let mut db = match Db::open(&db_path) {
-        Ok(db) => db,
-        Err(e) => {
-            summary.errors.push(format!("{e:#}"));
-            let _ = tx.send(AppEvent::ExecDone(summary));
-            return;
+    summary: ExecSummary,
+    /// Fichiers en échec depuis le dernier succès : les versions d'un même fichier
+    /// (corbeille, droits) ne comptent qu'une fois, contiguës ou non.
+    failed_files: HashSet<i64>,
+    rechecks: HashMap<i64, Recheck>,
+}
+
+impl Run {
+    /// Référence du scan relue dans le cache (illisible : rien n'est prouvé).
+    fn scan(&self, file_id: i64) -> Option<rules::ScanVersions> {
+        self.db
+            .entry(self.drive_id, file_id)
+            .ok()
+            .flatten()
+            .and_then(|e| e.scan())
+    }
+
+    /// Invariants 1 et 2 à l'exécution : si la liste dont vient `item` a plus de
+    /// `PLAN_MAX_AGE_SECS`, elle est relue (un seul essai, une fois par fichier et
+    /// par période) et la version n'est supprimée que si elle y est encore
+    /// supprimable. `Err` : raison pour laquelle la version est écartée.
+    async fn still_deletable(&mut self, item: &PlannedDeletion, flags: &mut Flags) -> Result<()> {
+        let known = self
+            .rechecks
+            .get(&item.file_id)
+            .map_or(item.listed_at, |r| r.at);
+        if now() - known > PLAN_MAX_AGE_SECS {
+            let at = now();
+            let read = self
+                .client
+                .check_versions(self.drive_id, item.file_id)
+                .await;
+            let deletable = match read {
+                Ok(versions) => {
+                    let ids = rules::deletable_ids(&versions, self.scan(item.file_id));
+                    // Le cache suit la liste relue (au mieux : il n'est qu'un affichage).
+                    let _ = self
+                        .db
+                        .save_versions(self.drive_id, item.file_id, &versions, at);
+                    let _ = self
+                        .db
+                        .sync_version_count(self.drive_id, item.file_id, &versions);
+                    Ok(ids)
+                }
+                Err(e) => {
+                    flags.unauthorized = is_unauthorized(&e);
+                    Err(format!("{e:#}"))
+                }
+            };
+            self.rechecks
+                .insert(item.file_id, Recheck { at, deletable });
         }
-    };
-    let total = plan.items.len();
-    // Fichiers en échec depuis le dernier succès : les versions d'un même fichier
-    // (corbeille, droits) ne comptent qu'une fois, contiguës ou non.
-    let mut failed_files = HashSet::new();
-    for (i, item) in plan.items.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            summary.cancelled = true;
-            break;
+        match self.rechecks.get(&item.file_id).map(|r| &r.deletable) {
+            // Liste assez récente pour ne pas être relue.
+            None => Ok(()),
+            Some(Ok(ids)) if ids.contains(&item.version_id) => Ok(()),
+            Some(Ok(_)) => bail!(
+                "elle n'est plus supprimable (marquée « conserver », devenue la plus \
+                 récente ou disparue depuis l'aperçu)"
+            ),
+            Some(Err(e)) => {
+                // Comme un DELETE refusé : un fichier en échec de plus.
+                self.failed_files.insert(item.file_id);
+                bail!("liste des versions illisible avant la suppression : {e}")
+            }
         }
+    }
+
+    /// Envoie le DELETE de `item`, dont l'intention est déjà au journal (ligne `row`),
+    /// puis inscrit l'issue et met le cache à jour.
+    async fn delete(&mut self, item: &PlannedDeletion, row: i64) -> Flags {
+        let (client, drive_id) = (self.client.clone(), self.drive_id);
+        let mut flags = Flags::default();
         let mut res = client
             .delete_version(drive_id, item.file_id, item.version_id)
             .await;
         let mut error = res.as_ref().err().map(|e| format!("{e:#}"));
         // Un 403 peut ne viser qu'un fichier : c'est un échec ordinaire, compté par fichier.
-        let mut unauthorized = res.as_ref().err().is_some_and(is_unauthorized);
+        flags.unauthorized = res.as_ref().err().is_some_and(is_unauthorized);
         // Issue inconnue : on relit la liste des versions, sans jamais rejouer le DELETE.
         // Annulation demandée : pas de relecture, la version est journalisée en échec.
         if let Err(e) = &res
             && ambiguous(e)
-            && cancel.load(Ordering::Relaxed)
+            && self.cancel.load(Ordering::Relaxed)
         {
             error = Some(format!("{e:#} ; issue inconnue, relecture annulée"));
         } else if let Err(e) = &res
             && ambiguous(e)
         {
-            // Référence du scan lue avant la relecture (illisible : rien n'est prouvé).
-            let scan = db
-                .entry(drive_id, item.file_id)
-                .ok()
-                .flatten()
-                .and_then(|e| e.scan());
+            // Référence du scan lue avant la relecture.
+            let scan = self.scan(item.file_id);
             let (deleted, verdict) = match deleted_on_server(&client, drive_id, item, scan).await {
                 Ok(true) => (
                     true,
@@ -240,7 +331,7 @@ pub async fn execute(
                 ),
                 Ok(false) => (false, "version toujours présente à la relecture".into()),
                 Err(v) => {
-                    unauthorized |= is_unauthorized(&v);
+                    flags.unauthorized |= is_unauthorized(&v);
                     (
                         false,
                         format!("issue inconnue, relecture impossible : {v:#}"),
@@ -252,37 +343,34 @@ pub async fn execute(
                 res = Ok(());
             }
         }
-        let logged = db.log_deletion(&LogEntry {
-            ts: now(),
-            drive_id,
-            file_id: item.file_id,
-            path: item.path.clone(),
-            version_id: item.version_id,
-            version_created_at: item.created_at,
-            size: item.size,
-            ok: res.is_ok(),
-            error: error.clone(),
-        });
-        if let Err(e) = logged {
-            summary.errors.push(format!("journal : {e:#}"));
+        // En cas d'échec d'écriture, la ligne d'intention reste au journal, avec
+        // une issue inconnue : la requête n'est pas sans trace.
+        if let Err(e) = self
+            .db
+            .log_outcome(row, now(), res.is_ok(), error.as_deref())
+        {
+            self.summary.errors.push(format!("journal : {e:#}"));
+            flags.journal_down = true;
         }
+        let summary = &mut self.summary;
         match error.filter(|_| res.is_err()) {
             None => {
-                failed_files.clear();
+                self.failed_files.clear();
                 summary.deleted += 1;
                 summary.freed += item.size;
                 if let Err(e) =
-                    db.remove_version(drive_id, item.file_id, item.version_id, item.size)
+                    self.db
+                        .remove_version(drive_id, item.file_id, item.version_id, item.size)
                 {
                     summary.errors.push(format!("cache : {e:#}"));
                 }
             }
             Some(e) => {
-                failed_files.insert(item.file_id);
+                self.failed_files.insert(item.file_id);
                 summary.failed += 1;
                 // L'état réel de la version est inconnu (déjà supprimée lors d'un essai
                 // précédent, modifiée entre-temps…) : on recharge la liste au prochain usage.
-                if let Err(e) = db.forget_versions(drive_id, item.file_id) {
+                if let Err(e) = self.db.forget_versions(drive_id, item.file_id) {
                     summary.errors.push(format!("cache : {e:#}"));
                 }
                 summary
@@ -290,29 +378,107 @@ pub async fn execute(
                     .push(format!("{} (version {}) : {e}", item.path, item.version_id));
             }
         }
-        let _ = tx.send(AppEvent::ExecProgress {
-            done: summary.deleted + summary.failed,
-            total,
-            freed: summary.freed,
-            failed: summary.failed,
-        });
+        flags
+    }
+}
+
+/// Supprime les versions d'un plan validé. Chaque suppression est inscrite au
+/// journal **avant** son DELETE (intention), puis complétée par son issue : une
+/// requête interrompue (terminal fermé, signal, panique) laisse une ligne « issue
+/// inconnue ». Sans journal, aucun DELETE ne part.
+pub async fn execute(
+    client: Client,
+    db_path: PathBuf,
+    drive_id: i64,
+    plan: Plan,
+    tx: UnboundedSender<AppEvent>,
+    cancel: Cancel,
+) {
+    let db = match Db::open(&db_path) {
+        Ok(db) => db,
+        Err(e) => {
+            let summary = ExecSummary {
+                errors: vec![format!("{e:#}")],
+                ..Default::default()
+            };
+            let _ = tx.send(AppEvent::ExecDone(summary));
+            return;
+        }
+    };
+    let mut run = Run {
+        client,
+        db,
+        drive_id,
+        cancel,
+        summary: ExecSummary::default(),
+        failed_files: HashSet::new(),
+        rechecks: HashMap::new(),
+    };
+    let total = plan.items.len();
+    for (i, item) in plan.items.iter().enumerate() {
+        if run.cancel.load(Ordering::Relaxed) {
+            run.summary.cancelled = true;
+            break;
+        }
         let left = total - i - 1;
-        let reason = if unauthorized {
+        let mut flags = Flags::default();
+        if let Err(why) = run.still_deletable(item, &mut flags).await {
+            run.summary.skipped += 1;
+            run.summary.errors.push(format!(
+                "{} (version {}) : non supprimée, {why:#}",
+                item.path, item.version_id
+            ));
+        } else {
+            let intent = run.db.log_intent(&LogEntry {
+                ts: now(),
+                drive_id,
+                file_id: item.file_id,
+                path: item.path.clone(),
+                version_id: item.version_id,
+                version_created_at: item.created_at,
+                size: item.size,
+                ok: false,
+                error: None,
+                pending: true,
+            });
+            match intent {
+                Ok(row) => flags = run.delete(item, row).await,
+                Err(e) => {
+                    run.summary.errors.push(format!("journal : {e:#}"));
+                    run.summary.stopped = Some(format!(
+                        "Lot arrêté : journal des suppressions inaccessible, requête non \
+                         envoyée. {} version(s) non tentée(s).",
+                        left + 1
+                    ));
+                    break;
+                }
+            }
+        }
+        let s = &run.summary;
+        let _ = tx.send(AppEvent::ExecProgress {
+            done: s.deleted + s.failed + s.skipped,
+            total,
+            freed: s.freed,
+            failed: s.failed,
+        });
+        let reason = if flags.journal_down {
+            "journal des suppressions inaccessible".to_string()
+        } else if flags.unauthorized {
             "token refusé par l'API (HTTP 401)".to_string()
-        } else if failed_files.len() >= MAX_CONSECUTIVE_FAILED_FILES {
-            format!("{} fichiers consécutifs en échec", failed_files.len())
+        } else if run.failed_files.len() >= MAX_CONSECUTIVE_FAILED_FILES {
+            format!("{} fichiers consécutifs en échec", run.failed_files.len())
         } else {
             continue;
         };
         if left > 0 {
-            summary.stopped = Some(format!(
+            run.summary.stopped = Some(format!(
                 "Lot arrêté : {reason}. {left} version(s) non tentée(s)."
             ));
             break;
         }
     }
-    if let Err(e) = db.recompute_aggregates(drive_id) {
-        summary.errors.push(format!("cache : {e:#}"));
+    if let Err(e) = run.db.recompute_aggregates(drive_id) {
+        run.summary.errors.push(format!("cache : {e:#}"));
     }
-    let _ = tx.send(AppEvent::ExecDone(summary));
+    let _ = tx.send(AppEvent::ExecDone(run.summary));
 }

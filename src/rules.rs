@@ -70,6 +70,21 @@ pub fn current_version_id(versions: &[Version], scan: Option<ScanVersions>) -> O
         .map(|v| v.id)
 }
 
+/// Versions de la liste qu'on a le droit de supprimer, toutes règles confondues :
+/// ni la version courante, ni une version marquée `keep_forever`.
+///
+/// Sert à revalider un plan sur une liste relue : une version du plan qui n'y
+/// figure plus (conservée entre-temps, devenue la plus récente, ou disparue) ne
+/// doit pas être supprimée.
+pub fn deletable_ids(versions: &[Version], scan: Option<ScanVersions>) -> HashSet<i64> {
+    let current = current_version_id(versions, scan);
+    versions
+        .iter()
+        .filter(|v| !v.keep_forever && Some(v.id) != current)
+        .map(|v| v.id)
+        .collect()
+}
+
 /// Renvoie les versions à supprimer, de la plus récente à la plus ancienne.
 ///
 /// Ne renvoie jamais la version courante ni une version marquée `keep_forever`.
@@ -255,5 +270,16 @@ mod tests {
         vs.iter_mut().find(|v| v.id == 5).unwrap().keep_forever = true;
         let out = select_versions(&vs, scan_five(), &Rule::Manual([5, 4].into()), NOW);
         assert_eq!(ids(&out), vec![4]);
+    }
+
+    #[test]
+    fn deletable_ids_exclude_current_and_keep_forever() {
+        let mut vs = five();
+        vs.iter_mut().find(|v| v.id == 2).unwrap().keep_forever = true;
+        // Sans référence de scan : la plus récente (5) est protégée.
+        assert_eq!(deletable_ids(&vs, None), HashSet::from([4, 3, 1]));
+        // Liste conforme au scan : pas de courante dans la liste, la 5 est supprimable.
+        assert_eq!(deletable_ids(&vs, scan_five()), HashSet::from([5, 4, 3, 1]));
+        assert!(deletable_ids(&[], None).is_empty());
     }
 }

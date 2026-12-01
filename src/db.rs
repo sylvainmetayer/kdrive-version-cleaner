@@ -93,7 +93,14 @@ pub struct LogEntry {
     pub size: i64,
     pub ok: bool,
     pub error: Option<String>,
+    /// Intention inscrite avant le DELETE, dont l'issue n'a jamais été inscrite
+    /// (kdvc interrompu, journal en panne) : la version a pu être supprimée.
+    pub pending: bool,
 }
+
+/// Note d'une ligne d'intention, remplacée par l'issue au retour du DELETE.
+pub const PENDING_NOTE: &str =
+    "issue inconnue : kdvc s'est arrêté avant d'inscrire la réponse du serveur";
 
 const ENTRY_COLS: &str = "id, parent_id, name, path, is_dir, size, nb_versions, versions_size, versioned_files, last_modified_at, scan_versions, scan_versions_size";
 
@@ -168,6 +175,17 @@ impl Db {
             )?;
             tx.commit()?;
         }
+        let has_pending: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('deletions') WHERE name = 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_pending {
+            conn.execute(
+                "ALTER TABLE deletions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -197,7 +215,8 @@ impl Db {
                 rowid INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
                 drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL,
                 version_id INTEGER NOT NULL, version_created_at INTEGER NOT NULL,
-                size INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT);",
+                size INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT,
+                pending INTEGER NOT NULL DEFAULT 0);",
         )?;
         Ok(())
     }
@@ -646,28 +665,18 @@ impl Db {
     /// la référence du scan n'est plus sûre non plus. Sans elle, la plus récente des
     /// versions reste protégée jusqu'au prochain scan.
     pub fn forget_versions(&self, drive_id: i64, file_id: i64) -> Result<()> {
-        self.conn.execute(
-            "UPDATE files SET scan_versions = NULL, scan_versions_size = NULL
-             WHERE drive_id = ?1 AND id = ?2",
-            params![drive_id, file_id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM versions WHERE drive_id = ?1 AND file_id = ?2",
-            params![drive_id, file_id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM versions_fetched WHERE drive_id = ?1 AND file_id = ?2",
-            params![drive_id, file_id],
-        )?;
-        Ok(())
+        forget(&self.conn, drive_id, file_id)
     }
 
     // ---- journal ----
 
-    pub fn log_deletion(&self, e: &LogEntry) -> Result<()> {
+    /// Inscrit l'intention de supprimer une version, **avant** l'envoi du DELETE :
+    /// si kdvc s'arrête pendant la requête, le journal en garde la trace, avec une
+    /// issue inconnue. Renvoie l'identifiant de la ligne pour `log_outcome`.
+    pub fn log_intent(&self, e: &LogEntry) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO deletions(ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO deletions(ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error, pending)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, 1)",
             params![
                 e.ts,
                 e.drive_id,
@@ -676,16 +685,49 @@ impl Db {
                 e.version_id,
                 e.version_created_at,
                 e.size,
-                e.ok,
-                e.error
+                PENDING_NOTE
             ],
         )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Inscrit l'issue d'une suppression sur sa ligne d'intention.
+    pub fn log_outcome(&self, row: i64, ts: i64, ok: bool, error: Option<&str>) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE deletions SET ts = ?2, ok = ?3, error = ?4, pending = 0 WHERE rowid = ?1",
+            params![row, ts, ok, error],
+        )?;
+        anyhow::ensure!(n == 1, "ligne {row} absente du journal");
         Ok(())
+    }
+
+    /// Lignes d'intention restées sans issue pour ce drive, à signaler au démarrage :
+    /// renvoie leur nombre. Elles restent au journal avec une issue inconnue, mais ne
+    /// seront plus signalées. Le DELETE a pu être appliqué : le cache des versions
+    /// et la référence du scan des fichiers concernés sont oubliés.
+    pub fn close_pending(&mut self, drive_id: i64) -> Result<usize> {
+        let tx = self.write_tx()?;
+        let files: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT file_id FROM deletions WHERE drive_id = ?1 AND pending = 1",
+            )?;
+            let rows = stmt.query_map([drive_id], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for file_id in &files {
+            forget(&tx, drive_id, *file_id)?;
+        }
+        let n = tx.execute(
+            "UPDATE deletions SET pending = 2 WHERE drive_id = ?1 AND pending = 1",
+            [drive_id],
+        )?;
+        tx.commit()?;
+        Ok(n)
     }
 
     pub fn log(&self, drive_id: i64) -> Result<Vec<LogEntry>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error
+            "SELECT ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error, pending
              FROM deletions WHERE drive_id = ?1 ORDER BY rowid DESC",
         )?;
         let rows = stmt.query_map([drive_id], |r| {
@@ -699,10 +741,28 @@ impl Db {
                 size: r.get(6)?,
                 ok: r.get(7)?,
                 error: r.get(8)?,
+                pending: r.get::<_, i64>(9)? != 0,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn forget(conn: &Connection, drive_id: i64, file_id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE files SET scan_versions = NULL, scan_versions_size = NULL
+         WHERE drive_id = ?1 AND id = ?2",
+        params![drive_id, file_id],
+    )?;
+    conn.execute(
+        "DELETE FROM versions WHERE drive_id = ?1 AND file_id = ?2",
+        params![drive_id, file_id],
+    )?;
+    conn.execute(
+        "DELETE FROM versions_fetched WHERE drive_id = ?1 AND file_id = ?2",
+        params![drive_id, file_id],
+    )?;
+    Ok(())
 }
 
 /// Reconstruit les chemins complets à partir des liens parent/enfant.
@@ -1309,5 +1369,81 @@ mod tests {
         db.forget_versions(7, 20).unwrap();
         assert!(db.cached_versions(7, 20, 0).unwrap().is_none());
         assert_eq!(db.entry(7, 20).unwrap().unwrap().scan(), None);
+    }
+
+    fn intent(file_id: i64, version_id: i64) -> LogEntry {
+        LogEntry {
+            ts: 1,
+            drive_id: 7,
+            file_id,
+            path: "/f".into(),
+            version_id,
+            version_created_at: 0,
+            size: 100,
+            ok: false,
+            error: None,
+            pending: true,
+        }
+    }
+
+    #[test]
+    fn journal_intent_then_outcome() {
+        let mut db = sample();
+        let a = db.log_intent(&intent(20, 1)).unwrap();
+        let b = db.log_intent(&intent(20, 2)).unwrap();
+        // Tant que l'issue manque, la ligne dit pourquoi.
+        let log = db.log(7).unwrap();
+        assert!(log.iter().all(|e| e.pending && !e.ok));
+        assert_eq!(log[0].error.as_deref(), Some(PENDING_NOTE));
+
+        db.log_outcome(a, 9, true, None).unwrap();
+        let log = db.log(7).unwrap();
+        let done = log.iter().find(|e| e.version_id == 1).unwrap();
+        assert_eq!((done.ts, done.ok, done.pending), (9, true, false));
+        assert_eq!(done.error, None);
+        assert!(db.log_outcome(999, 9, true, None).is_err());
+
+        // La ligne restée en attente est signalée une fois, et reste « inconnue ».
+        db.save_versions(7, 20, &[ver(2, 100)], 5).unwrap();
+        assert_eq!(db.close_pending(7).unwrap(), 1);
+        assert_eq!(db.close_pending(7).unwrap(), 0);
+        let log = db.log(7).unwrap();
+        let left = log.iter().find(|e| e.version_id == 2).unwrap();
+        assert!(left.pending && !left.ok);
+        // Le DELETE a pu être appliqué : cache et référence du scan oubliés.
+        assert!(db.cached_versions(7, 20, 0).unwrap().is_none());
+        assert_eq!(db.entry(7, 20).unwrap().unwrap().scan(), None);
+        // L'issue peut encore arriver (autre instance en cours) : elle l'emporte.
+        db.log_outcome(b, 10, false, Some("HTTP 500")).unwrap();
+        assert!(db.log(7).unwrap().iter().all(|e| !e.pending));
+    }
+
+    #[test]
+    fn old_journal_gets_the_pending_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE deletions(
+                    rowid INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+                    drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL,
+                    version_id INTEGER NOT NULL, version_created_at INTEGER NOT NULL,
+                    size INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT);
+                 INSERT INTO deletions(ts, drive_id, file_id, path, version_id,
+                    version_created_at, size, ok, error) VALUES (1, 7, 20, '/f', 3, 0, 10, 1, NULL);",
+            )
+            .unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        // Les lignes existantes ont une issue connue.
+        let log = db.log(7).unwrap();
+        assert_eq!((log.len(), log[0].ok, log[0].pending), (1, true, false));
+        assert_eq!(db.close_pending(7).unwrap(), 0);
+        // Réouverture : la migration n'est pas rejouée.
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        db.log_intent(&intent(20, 4)).unwrap();
+        assert_eq!(db.log(7).unwrap().len(), 2);
     }
 }
