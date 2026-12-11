@@ -1,5 +1,5 @@
+use crate::db::DbPaths;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -102,7 +102,7 @@ pub async fn fetch_versions(
 /// Ne supprime rien.
 pub async fn prepare(
     client: Client,
-    db_path: PathBuf,
+    db_path: DbPaths,
     drive_id: i64,
     targets: Vec<Entry>,
     rule: Rule,
@@ -388,7 +388,7 @@ impl Run {
 /// inconnue ». Sans journal, aucun DELETE ne part.
 pub async fn execute(
     client: Client,
-    db_path: PathBuf,
+    db_path: DbPaths,
     drive_id: i64,
     plan: Plan,
     tx: UnboundedSender<AppEvent>,

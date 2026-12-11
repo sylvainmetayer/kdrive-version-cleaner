@@ -11,7 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{Client, Drive, ROOT_DIR_ID, Version};
 use crate::cleaner::{self, Cancel, ExecSummary, Plan};
-use crate::db::{Db, DriveInfo, Entry, LogEntry, SearchFilter, Stats};
+use crate::db::{Db, DbPaths, DriveInfo, Entry, LogEntry, SearchFilter, Stats};
 use crate::events::AppEvent;
 use crate::now;
 use crate::rules::{self, Rule};
@@ -239,7 +239,7 @@ impl SearchForm {
 pub struct App {
     pub client: Client,
     pub db: Db,
-    pub db_path: PathBuf,
+    pub db_path: DbPaths,
     pub tx: UnboundedSender<AppEvent>,
 
     pub drives: Vec<Drive>,
@@ -319,7 +319,7 @@ impl App {
     pub fn new(
         client: Client,
         db: Db,
-        db_path: PathBuf,
+        db_path: DbPaths,
         tx: UnboundedSender<AppEvent>,
         drives: Vec<Drive>,
     ) -> Self {

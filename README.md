@@ -103,7 +103,8 @@ Si kdvc est interrompu pendant une suppression (terminal fermé, coupure), la li
 
 ## Fonctionnement
 
-- **Cache** : `~/.cache/kdvc/cache.db` (SQLite). Il contient l'arborescence, les versions déjà chargées et le journal. `r` relance un scan.
+- **Cache** : `~/.cache/kdvc/cache.db` (SQLite). Il contient l'arborescence et les versions déjà chargées. `r` relance un scan ; le fichier peut être effacé sans perte.
+- **Journal des suppressions** : `~/.local/share/kdvc/journal.db` (SQLite), hors du cache pour ne pas disparaître avec lui. Le journal d'une version antérieure à la 0.2.0, qui vivait dans le cache, y est déplacé au premier lancement.
 - **Limite de l'API** : 60 requêtes par minute. Le client attend au moins 1 s entre deux requêtes et réessaie après une erreur 429 ou 5xx.
 - **Scan** : la racine est d'abord listée seule, car l'API refuse `depth=unlimited` sur la racine. Chaque dossier de premier niveau est ensuite listé en profondeur, par pages de 1000 éléments. Si un dossier ne peut pas être listé, il garde son contenu du scan précédent et un avertissement reste affiché dans l'onglet Stats jusqu'au prochain scan complet.
 - **Chargement des versions** : il se fait à la demande, quand on ouvre un fichier ou qu'on calcule un aperçu. Cela coûte une requête par fichier, et une ETA est affichée.

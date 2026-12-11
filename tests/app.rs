@@ -24,7 +24,7 @@ struct Harness {
 impl Harness {
     fn new(server: &MockServer, drives: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("cache.db");
+        let db_path = DbPaths::in_dir(dir.path());
         let db = seed(&db_path);
         let mut list = vec![Drive {
             id: DRIVE,

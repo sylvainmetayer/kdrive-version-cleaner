@@ -24,7 +24,7 @@ Variables d'environnement :
 - `KDRIVE_TOKEN` : token API Infomaniak (scope drive). Sinon, il est lu dans `~/.config/kdvc/token`.
 - `KDVC_ACCOUNT_ID` (ou `--account`) : comptes dont les drives sont listés. Sinon, ils sont lus via `/1/accounts`, ce qui demande le scope `accounts`.
 - `KDVC_API_URL` : URL de base de l'API, pour pointer vers un serveur de test.
-- `XDG_CACHE_HOME` : permet d'isoler le cache SQLite (`<cache>/kdvc/cache.db`) pendant les essais.
+- `XDG_CACHE_HOME` et `XDG_DATA_HOME` : permettent d'isoler le cache SQLite (`<cache>/kdvc/cache.db`) et le journal (`<data>/kdvc/journal.db`) pendant les essais.
 
 Ne jamais lancer de suppression contre un vrai drive pendant un développement. Pour un essai de bout en bout, utilisez un faux serveur HTTP via `KDVC_API_URL`, et pilotez la TUI dans `tmux` (`send-keys` / `capture-pane`).
 
@@ -37,11 +37,11 @@ Ne jamais lancer de suppression contre un vrai drive pendant un développement. 
 | `ui.rs` | Rendu ratatui pur (aucune logique métier), formatage (`fmt_size`, `fmt_date`, `fmt_count`) |
 | `events.rs` | `AppEvent` : messages des tâches tokio vers la boucle UI |
 | `api/` | Client HTTP Infomaniak : rate limiter partagé, retries, pagination. Modèles serde dans `models.rs` |
-| `db.rs` | Cache SQLite : arborescence, versions, journal des suppressions, agrégats par dossier |
+| `db.rs` | SQLite : cache (arborescence, versions, agrégats par dossier) et journal des suppressions, dans deux fichiers (`DbPaths`) |
 | `scanner.rs` | Scan complet du drive (tâche tokio, dossiers de premier niveau en parallèle) |
 | `rules.rs` | Sélection des versions à supprimer. **Fonctions pures**, testées |
 | `cleaner.rs` | Aperçu (`prepare`) et exécution (`execute`) d'un nettoyage, chargement des versions avec TTL |
-| `config.rs` | Chemins (via `directories`) et lecture du token |
+| `config.rs` | Chemins (via `directories` : cache, données, configuration) et lecture du token |
 | `lib.rs` | Déclaration des modules, `now()` |
 
 Les tâches longues (scan, chargement des versions, aperçu, suppressions) tournent dans `tokio::spawn`. Elles ouvrent leur **propre** connexion SQLite (`Db::open(&db_path)`) et renvoient leurs résultats par `AppEvent`. Le thread UI possède sa connexion dans `App.db`.
@@ -80,6 +80,7 @@ Toute modification de `rules.rs`, `cleaner.rs` ou des appels DELETE doit être a
 - Toute transaction qui lit puis écrit passe par `Db::write_tx` (`BEGIN IMMEDIATE`). En WAL, une transaction différée échoue aussitôt (SQLITE_BUSY_SNAPSHOT, sans `busy_timeout`) si une autre tâche a écrit entre sa lecture et son écriture.
 - Les requêtes récursives sur l'arbre partent de l'ensemble courant (`CROSS JOIN files`) pour utiliser l'index `parent_id` ; sinon SQLite peut parcourir `files` à chaque étape.
 - Les migrations de schéma se font dans `Db::init` : `CREATE TABLE IF NOT EXISTS`, plus des `ALTER TABLE` gardés par `pragma_table_info`.
+- Le **journal** (`deletions`) n'est pas dans le cache : il vit dans `journal.db`, dans le répertoire de données, attaché à chaque connexion sous le nom `journal` (`ATTACH`, toujours écrire `journal.deletions`). Effacer le cache ne doit jamais perdre une ligne du journal. `Db::move_journal` y déplace le journal des versions antérieures à la 0.2.0.
 
 ## Tests
 

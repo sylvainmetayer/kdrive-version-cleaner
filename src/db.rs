@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
 use crate::api::{Drive, RemoteFile, Version};
@@ -12,6 +12,24 @@ pub struct FailedDir {
     pub id: i64,
     /// Libellé affiché, par exemple `/Photos (HTTP 403 …)`.
     pub label: String,
+}
+
+/// Fichiers SQLite : le cache, reconstructible par un scan, et le journal des
+/// suppressions, qui ne l'est pas et vit donc hors du répertoire de cache.
+#[derive(Debug, Clone)]
+pub struct DbPaths {
+    pub cache: PathBuf,
+    pub journal: PathBuf,
+}
+
+impl DbPaths {
+    /// Les deux bases dans un même dossier (tests, essais).
+    pub fn in_dir(dir: &Path) -> Self {
+        Self {
+            cache: dir.join("cache.db"),
+            journal: dir.join("journal.db"),
+        }
+    }
 }
 
 pub struct Db {
@@ -128,9 +146,15 @@ fn like_escape(s: &str) -> String {
 }
 
 impl Db {
-    pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open(path)?;
+    pub fn open(paths: &DbPaths) -> Result<Self> {
+        let conn = Connection::open(&paths.cache)?;
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        let journal = paths.journal.to_str().with_context(|| {
+            format!("chemin du journal non UTF-8 : {}", paths.journal.display())
+        })?;
+        conn.execute("ATTACH DATABASE ?1 AS journal", [journal])
+            .with_context(|| format!("ouverture du journal {journal}"))?;
+        // Sans nom de base, le mode s'applique aussi à la base attachée.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Self::init(conn)
     }
@@ -145,7 +169,9 @@ impl Db {
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        let conn = Connection::open_in_memory()?;
+        conn.execute("ATTACH DATABASE ':memory:' AS journal", [])?;
+        Self::init(conn)
     }
 
     fn init(conn: Connection) -> Result<Self> {
@@ -175,18 +201,40 @@ impl Db {
             )?;
             tx.commit()?;
         }
-        let has_pending: bool = conn.query_row(
-            "SELECT COUNT(*) > 0 FROM pragma_table_info('deletions') WHERE name = 'pending'",
+        Self::move_journal(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// Avant la 0.2.0, le journal vivait dans le cache (`main.deletions`), qu'un
+    /// outil de nettoyage peut vider : ses lignes passent dans la base du journal.
+    fn move_journal(conn: &Connection) -> Result<()> {
+        let old: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM main.sqlite_master WHERE type = 'table' AND name = 'deletions'",
             [],
             |r| r.get(0),
         )?;
-        if !has_pending {
-            conn.execute(
-                "ALTER TABLE deletions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
-                [],
-            )?;
+        if !old {
+            return Ok(());
         }
-        Ok(Self { conn })
+        // Les journaux d'avant la colonne `pending` n'ont que des issues connues.
+        let pending: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('deletions', 'main') WHERE name = 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        let pending = if pending { "pending" } else { "0" };
+        // Une seule transaction : pas de lignes en double si kdvc s'arrête entre
+        // la copie et la suppression de l'ancienne table.
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(&format!(
+            "INSERT INTO journal.deletions(ts, drive_id, file_id, path, version_id,
+                version_created_at, size, ok, error, pending)
+             SELECT ts, drive_id, file_id, path, version_id, version_created_at, size, ok,
+                error, {pending} FROM main.deletions ORDER BY rowid;
+             DROP TABLE main.deletions;"
+        ))?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn create_schema(conn: &Connection) -> Result<()> {
@@ -211,7 +259,7 @@ impl Db {
              CREATE TABLE IF NOT EXISTS versions_fetched(
                 drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, fetched_at INTEGER NOT NULL,
                 PRIMARY KEY(drive_id, file_id));
-             CREATE TABLE IF NOT EXISTS deletions(
+             CREATE TABLE IF NOT EXISTS journal.deletions(
                 rowid INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
                 drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL,
                 version_id INTEGER NOT NULL, version_created_at INTEGER NOT NULL,
@@ -675,7 +723,7 @@ impl Db {
     /// issue inconnue. Renvoie l'identifiant de la ligne pour `log_outcome`.
     pub fn log_intent(&self, e: &LogEntry) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO deletions(ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error, pending)
+            "INSERT INTO journal.deletions(ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error, pending)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, 1)",
             params![
                 e.ts,
@@ -694,7 +742,7 @@ impl Db {
     /// Inscrit l'issue d'une suppression sur sa ligne d'intention.
     pub fn log_outcome(&self, row: i64, ts: i64, ok: bool, error: Option<&str>) -> Result<()> {
         let n = self.conn.execute(
-            "UPDATE deletions SET ts = ?2, ok = ?3, error = ?4, pending = 0 WHERE rowid = ?1",
+            "UPDATE journal.deletions SET ts = ?2, ok = ?3, error = ?4, pending = 0 WHERE rowid = ?1",
             params![row, ts, ok, error],
         )?;
         anyhow::ensure!(n == 1, "ligne {row} absente du journal");
@@ -709,7 +757,7 @@ impl Db {
         let tx = self.write_tx()?;
         let files: Vec<i64> = {
             let mut stmt = tx.prepare(
-                "SELECT DISTINCT file_id FROM deletions WHERE drive_id = ?1 AND pending = 1",
+                "SELECT DISTINCT file_id FROM journal.deletions WHERE drive_id = ?1 AND pending = 1",
             )?;
             let rows = stmt.query_map([drive_id], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
@@ -718,7 +766,7 @@ impl Db {
             forget(&tx, drive_id, *file_id)?;
         }
         let n = tx.execute(
-            "UPDATE deletions SET pending = 2 WHERE drive_id = ?1 AND pending = 1",
+            "UPDATE journal.deletions SET pending = 2 WHERE drive_id = ?1 AND pending = 1",
             [drive_id],
         )?;
         tx.commit()?;
@@ -728,7 +776,7 @@ impl Db {
     pub fn log(&self, drive_id: i64) -> Result<Vec<LogEntry>> {
         let mut stmt = self.conn.prepare(
             "SELECT ts, drive_id, file_id, path, version_id, version_created_at, size, ok, error, pending
-             FROM deletions WHERE drive_id = ?1 ORDER BY rowid DESC",
+             FROM journal.deletions WHERE drive_id = ?1 ORDER BY rowid DESC",
         )?;
         let rows = stmt.query_map([drive_id], |r| {
             Ok(LogEntry {
@@ -971,9 +1019,9 @@ mod tests {
     #[test]
     fn old_cache_gets_scan_columns_and_is_rescanned() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cache.db");
+        let path = DbPaths::in_dir(dir.path());
         {
-            let conn = Connection::open(&path).unwrap();
+            let conn = Connection::open(&path.cache).unwrap();
             conn.execute_batch(
                 "CREATE TABLE drives(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
                     size INTEGER NOT NULL DEFAULT 0, used_size INTEGER NOT NULL DEFAULT 0,
@@ -1232,7 +1280,7 @@ mod tests {
     #[test]
     fn partial_scan_survives_concurrent_writer() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cache.db");
+        let path = DbPaths::in_dir(dir.path());
         let mut db = Db::open(&path).unwrap();
         db.upsert_drives(&[Drive {
             id: 7,
@@ -1418,32 +1466,54 @@ mod tests {
         assert!(db.log(7).unwrap().iter().all(|e| !e.pending));
     }
 
+    /// Journal d'une version antérieure, dans le cache : avec (0.1.x récent) ou
+    /// sans (plus ancien) la colonne `pending`.
     #[test]
-    fn old_journal_gets_the_pending_column() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cache.db");
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE deletions(
-                    rowid INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
-                    drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL,
-                    version_id INTEGER NOT NULL, version_created_at INTEGER NOT NULL,
-                    size INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT);
-                 INSERT INTO deletions(ts, drive_id, file_id, path, version_id,
-                    version_created_at, size, ok, error) VALUES (1, 7, 20, '/f', 3, 0, 10, 1, NULL);",
-            )
-            .unwrap();
+    fn old_journal_moves_out_of_the_cache() {
+        for pending in ["", ", pending INTEGER NOT NULL DEFAULT 0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = DbPaths::in_dir(dir.path());
+            {
+                let conn = Connection::open(&path.cache).unwrap();
+                conn.execute_batch(&format!(
+                    "CREATE TABLE deletions(
+                        rowid INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+                        drive_id INTEGER NOT NULL, file_id INTEGER NOT NULL, path TEXT NOT NULL,
+                        version_id INTEGER NOT NULL, version_created_at INTEGER NOT NULL,
+                        size INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT{pending});
+                     INSERT INTO deletions(ts, drive_id, file_id, path, version_id,
+                        version_created_at, size, ok, error) VALUES (1, 7, 20, '/f', 3, 0, 10, 1, NULL);"
+                ))
+                .unwrap();
+            }
+            let mut db = Db::open(&path).unwrap();
+            // Les lignes existantes ont une issue connue.
+            let log = db.log(7).unwrap();
+            assert_eq!((log.len(), log[0].ok, log[0].pending), (1, true, false));
+            assert_eq!(db.close_pending(7).unwrap(), 0);
+            // Réouverture : la migration n'est pas rejouée.
+            drop(db);
+            let db = Db::open(&path).unwrap();
+            db.log_intent(&intent(20, 4)).unwrap();
+            assert_eq!(db.log(7).unwrap().len(), 2);
+            drop(db);
+            // Le journal a quitté le cache : l'effacer ne perd aucune ligne.
+            let tables = |file: &Path| -> i64 {
+                Connection::open(file)
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'deletions'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!((tables(&path.cache), tables(&path.journal)), (0, 1));
+            std::fs::remove_file(&path.cache).unwrap();
+            for ext in ["cache.db-wal", "cache.db-shm"] {
+                let _ = std::fs::remove_file(dir.path().join(ext));
+            }
+            assert_eq!(Db::open(&path).unwrap().log(7).unwrap().len(), 2);
         }
-        let mut db = Db::open(&path).unwrap();
-        // Les lignes existantes ont une issue connue.
-        let log = db.log(7).unwrap();
-        assert_eq!((log.len(), log[0].ok, log[0].pending), (1, true, false));
-        assert_eq!(db.close_pending(7).unwrap(), 0);
-        // Réouverture : la migration n'est pas rejouée.
-        drop(db);
-        let db = Db::open(&path).unwrap();
-        db.log_intent(&intent(20, 4)).unwrap();
-        assert_eq!(db.log(7).unwrap().len(), 2);
     }
 }
