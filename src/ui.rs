@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use chrono::{Local, TimeZone};
+use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -41,8 +41,11 @@ pub fn fmt_size(bytes: i64) -> String {
 }
 
 pub fn fmt_date(ts: i64) -> String {
-    match Local.timestamp_opt(ts, 0).single() {
-        Some(d) if ts > 0 => d.format("%Y-%m-%d %H:%M").to_string(),
+    match jiff::Timestamp::from_second(ts) {
+        Ok(t) if ts > 0 => t
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string(),
         _ => "—".into(),
     }
 }
@@ -72,7 +75,7 @@ fn fmt_duration(secs: u64) -> String {
 /// Image courante de l'indicateur de chargement (une toutes les 100 ms).
 fn spinner() -> char {
     const FRAMES: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-    let ms = chrono::Utc::now().timestamp_millis().unsigned_abs();
+    let ms = jiff::Timestamp::now().as_millisecond().unsigned_abs();
     FRAMES[(ms / 100 % FRAMES.len() as u64) as usize]
 }
 

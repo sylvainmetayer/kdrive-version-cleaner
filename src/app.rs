@@ -1076,7 +1076,7 @@ impl App {
     pub fn export_log(&self, dir: &Path) -> Result<PathBuf> {
         let path = dir.join(format!(
             "kdvc-journal-{}.csv",
-            chrono::Local::now().format("%Y%m%d-%H%M%S")
+            jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
         ));
         {
             let mut w = csv::Writer::from_path(&path)?;
