@@ -29,6 +29,13 @@
   },
   "packageRules": [
     {
+      "description": "MSRV : l'entrée toolchain du job MSRV de ci.yml suit rust-version (Cargo.toml), elle ne se relève qu'à la main, partout à la fois (voir AGENTS.md)",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDepNames": ["rust"],
+      "enabled": false
+    },
+    {
       "description": "Mises à jour mineures et correctives groupées",
       "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
       "groupName": "dépendances (mineures)"
