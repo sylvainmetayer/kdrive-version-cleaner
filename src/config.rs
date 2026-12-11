@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::db::DbPaths;
+
 use anyhow::{Context, Result, bail};
 use directories::ProjectDirs;
 
@@ -13,10 +15,17 @@ pub fn token_path() -> Result<PathBuf> {
     Ok(dirs()?.config_dir().join("token"))
 }
 
-pub fn cache_db_path() -> Result<PathBuf> {
-    let dir = dirs()?.cache_dir().to_path_buf();
-    std::fs::create_dir_all(&dir).with_context(|| format!("création de {}", dir.display()))?;
-    Ok(dir.join("cache.db"))
+/// Cache dans le répertoire de cache, journal dans celui des données : vider
+/// `~/.cache` ne doit pas effacer la trace des suppressions.
+pub fn db_paths() -> Result<DbPaths> {
+    let dirs = dirs()?;
+    for dir in [dirs.cache_dir(), dirs.data_dir()] {
+        std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+    }
+    Ok(DbPaths {
+        cache: dirs.cache_dir().join("cache.db"),
+        journal: dirs.data_dir().join("journal.db"),
+    })
 }
 
 /// Lit le token depuis `KDRIVE_TOKEN`, sinon depuis `~/.config/kdvc/token`.

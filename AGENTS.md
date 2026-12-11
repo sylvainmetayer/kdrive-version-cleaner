@@ -24,7 +24,7 @@ Variables d'environnement :
 - `KDRIVE_TOKEN` : token API Infomaniak (scope drive). Sinon, il est lu dans `~/.config/kdvc/token`.
 - `KDVC_ACCOUNT_ID` (ou `--account`) : comptes dont les drives sont listés. Sinon, ils sont lus via `/1/accounts`, ce qui demande le scope `accounts`.
 - `KDVC_API_URL` : URL de base de l'API, pour pointer vers un serveur de test.
-- `XDG_CACHE_HOME` : permet d'isoler le cache SQLite (`<cache>/kdvc/cache.db`) pendant les essais.
+- `XDG_CACHE_HOME` et `XDG_DATA_HOME` : permettent d'isoler le cache SQLite (`<cache>/kdvc/cache.db`) et le journal (`<data>/kdvc/journal.db`) pendant les essais.
 
 Ne jamais lancer de suppression contre un vrai drive pendant un développement. Pour un essai de bout en bout, utilisez un faux serveur HTTP via `KDVC_API_URL`, et pilotez la TUI dans `tmux` (`send-keys` / `capture-pane`).
 
@@ -37,11 +37,11 @@ Ne jamais lancer de suppression contre un vrai drive pendant un développement. 
 | `ui.rs` | Rendu ratatui pur (aucune logique métier), formatage (`fmt_size`, `fmt_date`, `fmt_count`) |
 | `events.rs` | `AppEvent` : messages des tâches tokio vers la boucle UI |
 | `api/` | Client HTTP Infomaniak : rate limiter partagé, retries, pagination. Modèles serde dans `models.rs` |
-| `db.rs` | Cache SQLite : arborescence, versions, journal des suppressions, agrégats par dossier |
+| `db.rs` | SQLite : cache (arborescence, versions, agrégats par dossier) et journal des suppressions, dans deux fichiers (`DbPaths`) |
 | `scanner.rs` | Scan complet du drive (tâche tokio, dossiers de premier niveau en parallèle) |
 | `rules.rs` | Sélection des versions à supprimer. **Fonctions pures**, testées |
 | `cleaner.rs` | Aperçu (`prepare`) et exécution (`execute`) d'un nettoyage, chargement des versions avec TTL |
-| `config.rs` | Chemins (via `directories`) et lecture du token |
+| `config.rs` | Chemins (via `directories` : cache, données, configuration) et lecture du token |
 | `lib.rs` | Déclaration des modules, `now()` |
 
 Les tâches longues (scan, chargement des versions, aperçu, suppressions) tournent dans `tokio::spawn`. Elles ouvrent leur **propre** connexion SQLite (`Db::open(&db_path)`) et renvoient leurs résultats par `AppEvent`. Le thread UI possède sa connexion dans `App.db`.
@@ -49,11 +49,11 @@ Les tâches longues (scan, chargement des versions, aperçu, suppressions) tourn
 ## Invariants de sécurité (à ne jamais casser)
 
 1. **La version courante n'est jamais supprimée.** `/versions` ne renvoie que les anciennes versions, mais on ne s'y fie que si la liste correspond exactement au scan : même nombre que `version.number` et même taille cumulée que `total_size - size` (colonnes `scan_versions` / `scan_versions_size`, ajustées seulement par nos suppressions réussies), avec un fichier courant non vide. Sinon (scan absent, périmé ou incohérent), la plus récente de la liste est protégée (`rules::current_version_id`).
-2. **Les versions `keep_forever` ne sont jamais supprimées.** Si le champ manque dans la réponse, la version est considérée comme protégée.
+2. **Les versions `keep_forever` ne sont jamais supprimées.** Si le champ manque dans la réponse, la version est considérée comme protégée. Un DELETE ne repose jamais sur une liste `/versions` de plus de `PLAN_MAX_AGE_SECS` (5 min) : l'aperçu (`cleaner::prepare`) lit toujours l'API, jamais le cache, et `execute` relit la liste d'un fichier (une fois, un seul essai) quand celle du plan est plus ancienne. Une version qui n'y est plus supprimable (`rules::deletable_ids`), ou dont la liste est illisible, est écartée sans DELETE (`ExecSummary.skipped`). La même relecture couvre l'invariant 1.
 3. **Toute suppression passe par un aperçu**, puis par une confirmation où l'utilisateur tape `oui` (`Overlay::Preview` puis `Overlay::Confirm`). Aucun chemin de code ne doit appeler `cleaner::execute` sans un `Plan` validé.
 4. Les suppressions se font **version par version** (`DELETE /2/drive/{d}/files/{f}/versions/{v}`). L'endpoint de suppression en masse n'est pas utilisé.
 5. **Un `DELETE` n'est pas rejoué** après un timeout ou une erreur 5xx, car le serveur a pu l'appliquer. Il n'est réessayé qu'après une erreur de connexion ou un 429.
-6. Chaque suppression, réussie ou en échec, est **inscrite au journal** (table `deletions`). Pendant les suppressions, un second Ctrl+C attend que la requête en cours soit journalisée avant de quitter.
+6. Chaque suppression, réussie ou en échec, est **inscrite au journal** (table `deletions`), et l'est **avant son DELETE** : `Db::log_intent` écrit une ligne d'intention (`pending = 1`, issue inconnue), `Db::log_outcome` la complète au retour de la requête. Si l'intention ne peut pas être écrite, le DELETE ne part pas et le lot s'arrête ; si l'issue ne peut pas l'être, le lot s'arrête aussi. Une ligne restée en attente (arrêt de kdvc pendant la requête) est signalée à l'ouverture du drive (`Db::close_pending`, qui oublie aussi le cache des versions et la référence du scan du fichier) et reste affichée « inconnu » : ni succès, ni échec. Pendant les suppressions, un second Ctrl+C attend que la requête en cours soit journalisée avant de quitter.
 7. Une règle dont le paramètre est vide ou invalide est refusée. Elle ne retombe jamais sur la valeur la plus destructrice.
 
 Toute modification de `rules.rs`, `cleaner.rs` ou des appels DELETE doit être accompagnée de tests.
@@ -75,18 +75,19 @@ Toute modification de `rules.rs`, `cleaner.rs` ou des appels DELETE doit être a
 
 - `replace_tree` remplace l'arborescence d'un drive après un scan, en **une seule transaction** (arbre, agrégats, avertissement). Le contenu des dossiers dont le scan a échoué (`FailedDir`) est conservé : on descend l'ancien arbre par `parent_id` sans entrer dans ce que le scan vient de relire (un élément déplacé ne revient pas), et on lui donne le **chemin actuel du dossier** (il a pu être renommé). L'avertissement, stocké dans `drives.scan_warning`, précise pour chaque dossier si un contenu a réellement été conservé.
 - Les agrégats des dossiers (`size`, `versions_size`, `versioned_files`) sont recalculés par `recompute_aggregates`. `sync_version_count` les propage aussi aux dossiers parents.
-- Les versions en cache expirent au bout d'1 h (`VERSIONS_TTL_SECS`).
+- Les versions en cache expirent au bout d'1 h (`VERSIONS_TTL_SECS`). Ce cache ne sert qu'à l'affichage (fenêtre des versions) : un aperçu de nettoyage ne le lit jamais (invariant 2).
 - Les filtres de chemin utilisent une comparaison de préfixe exacte (`substr(path, 1, length(?)) = ?`), et **jamais `LIKE`**, qui ignore la casse.
 - Toute transaction qui lit puis écrit passe par `Db::write_tx` (`BEGIN IMMEDIATE`). En WAL, une transaction différée échoue aussitôt (SQLITE_BUSY_SNAPSHOT, sans `busy_timeout`) si une autre tâche a écrit entre sa lecture et son écriture.
 - Les requêtes récursives sur l'arbre partent de l'ensemble courant (`CROSS JOIN files`) pour utiliser l'index `parent_id` ; sinon SQLite peut parcourir `files` à chaque étape.
 - Les migrations de schéma se font dans `Db::init` : `CREATE TABLE IF NOT EXISTS`, plus des `ALTER TABLE` gardés par `pragma_table_info`.
+- Le **journal** (`deletions`) n'est pas dans le cache : il vit dans `journal.db`, dans le répertoire de données, attaché à chaque connexion sous le nom `journal` (`ATTACH`, toujours écrire `journal.deletions`). Effacer le cache ne doit jamais perdre une ligne du journal. `Db::move_journal` y déplace le journal des versions antérieures à la 0.2.0.
 
 ## Tests
 
 - **Unitaires** : écrits directement dans les fichiers (`#[cfg(test)]`) de `rules.rs`, `db.rs` (SQLite en mémoire via `Db::open_in_memory`), `app.rs` et `ui.rs`.
 - **Intégration** (`tests/`), tous contre une API simulée par `wiremock`. Le module `tests/common/mod.rs` fournit le jeu de données, les mocks et `client()`, sans limite de débit.
   - `api.rs` : client HTTP (pagination, 429, erreurs, DELETE non rejoué).
-  - `cleaner.rs` : aperçu et exécution d'un nettoyage, journal, annulation, cache des versions.
+  - `cleaner.rs` : aperçu et exécution d'un nettoyage, journal (intention avant le DELETE, arrêt en vol, journal en panne simulé par un trigger SQLite), plan trop ancien relu, annulation, cache des versions.
   - `scanner.rs` : scan complet, scan partiel, échecs.
   - `app.rs` : parcours clavier complet de la TUI, vérifié sur le rendu d'un `TestBackend` ratatui.
 - **Couverture** : `cargo llvm-cov --all-targets --summary-only`. Seuls `main.rs` et `config.rs` (terminal réel, fichiers utilisateur) ne sont pas couverts.

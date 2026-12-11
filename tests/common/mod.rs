@@ -1,12 +1,12 @@
 //! Données et serveur simulés partagés par les tests d'intégration.
 #![allow(dead_code)]
 
-use std::path::Path;
 use std::time::Duration;
 
 use kdvc::api::models::FileVersionInfo;
 use kdvc::api::{Client, Drive, RemoteFile};
 use kdvc::db::Db;
+pub use kdvc::db::DbPaths;
 use serde_json::json;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -44,7 +44,7 @@ fn file(id: i64, parent: i64, name: &str, size: i64, versions: Option<(i64, i64)
 
 /// Arborescence (`number` = anciennes versions) : /Docs/budget.xlsx (5 anciennes,
 /// 4000 octets), /Docs/a.txt (aucune), /notes.md (2 anciennes, 100 octets).
-pub fn seed(db_path: &Path) -> Db {
+pub fn seed(db_path: &DbPaths) -> Db {
     let mut db = Db::open(db_path).unwrap();
     db.upsert_drives(&[Drive {
         id: DRIVE,

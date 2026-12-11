@@ -24,7 +24,7 @@ struct Harness {
 impl Harness {
     fn new(server: &MockServer, drives: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("cache.db");
+        let db_path = DbPaths::in_dir(dir.path());
         let db = seed(&db_path);
         let mut list = vec![Drive {
             id: DRIVE,
@@ -398,4 +398,46 @@ async fn drive_picker_keys() {
     h.app.drive = None;
     h.key(KeyCode::Char('q'));
     assert!(h.app.quit);
+}
+
+#[tokio::test]
+async fn interrupted_deletion_is_reported_at_startup() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    // Session précédente : intention inscrite, kdvc arrêté avant la réponse.
+    h.app
+        .db
+        .log_intent(&kdvc::db::LogEntry {
+            ts: kdvc::now(),
+            drive_id: DRIVE,
+            file_id: 30,
+            path: "/notes.md".into(),
+            version_id: 30,
+            version_created_at: 0,
+            size: 40,
+            ok: false,
+            error: None,
+            pending: true,
+        })
+        .unwrap();
+
+    h.app.select_drive(DRIVE, false).unwrap();
+    assert!(
+        h.app.status.contains("1 suppression(s) interrompue(s)"),
+        "{}",
+        h.app.status
+    );
+    h.key(KeyCode::Char('5'));
+    let s = h.screen();
+    assert!(s.contains("inconnu") && s.contains("/notes.md"), "{s}");
+    assert!(s.contains("Journal — 0 suppression(s)"), "{s}");
+    // L'export distingue l'issue inconnue d'un échec.
+    let out = tempfile::tempdir().unwrap();
+    let csv = std::fs::read_to_string(h.app.export_log(out.path()).unwrap()).unwrap();
+    assert!(csv.contains("issue inconnue"), "{csv}");
+
+    // Signalée une seule fois.
+    h.app.status.clear();
+    h.app.select_drive(DRIVE, false).unwrap();
+    assert!(!h.app.status.contains("interrompue"), "{}", h.app.status);
 }

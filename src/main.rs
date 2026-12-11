@@ -36,7 +36,7 @@ async fn main() -> Result<()> {
         Ok(url) => Client::with_options(token, url, kdvc::api::DEFAULT_MIN_INTERVAL)?,
         Err(_) => Client::new(token)?,
     };
-    let db_path = config::cache_db_path()?;
+    let db_path = config::db_paths()?;
     let db = Db::open(&db_path)?;
 
     eprintln!("Connexion à l'API Infomaniak…");

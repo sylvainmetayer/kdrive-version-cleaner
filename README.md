@@ -95,13 +95,16 @@ Pour nettoyer :
 
    Pour une sélection manuelle, ouvrez les versions d'un fichier (`Entrée`), cochez-les avec `Espace`, puis appuyez sur `c`.
 3. Un **aperçu** affiche les versions concernées et l'espace libéré. À ce stade, rien n'est encore supprimé.
-4. Pour confirmer, tapez `oui`. Les versions sont alors supprimées une par une, et chaque suppression est inscrite au journal. `Échap` interrompt l'opération.
+4. Pour confirmer, tapez `oui`. Les versions sont alors supprimées une par une, et chaque suppression est inscrite au journal avant d'être envoyée, puis complétée par son résultat. `Échap` interrompt l'opération.
 
-L'outil ne supprime jamais la version courante, ni une version marquée « conservée pour toujours ».
+L'outil ne supprime jamais la version courante, ni une version marquée « conservée pour toujours ». L'aperçu relit toujours la liste des versions dans kDrive, et si plus de 5 minutes séparent cette lecture d'une suppression (gros lot, aperçu laissé ouvert), la liste du fichier est relue juste avant : une version protégée entre-temps est écartée et signalée dans le bilan.
+
+Si kdvc est interrompu pendant une suppression (terminal fermé, coupure), la ligne du journal reste marquée « inconnu » : la version a pu être supprimée ou non. C'est signalé au démarrage suivant.
 
 ## Fonctionnement
 
-- **Cache** : `~/.cache/kdvc/cache.db` (SQLite). Il contient l'arborescence, les versions déjà chargées et le journal. `r` relance un scan.
+- **Cache** : `~/.cache/kdvc/cache.db` (SQLite). Il contient l'arborescence et les versions déjà chargées. `r` relance un scan ; le fichier peut être effacé sans perte.
+- **Journal des suppressions** : `~/.local/share/kdvc/journal.db` (SQLite), hors du cache pour ne pas disparaître avec lui. Le journal d'une version antérieure à la 0.2.0, qui vivait dans le cache, y est déplacé au premier lancement.
 - **Limite de l'API** : 60 requêtes par minute. Le client attend au moins 1 s entre deux requêtes et réessaie après une erreur 429 ou 5xx.
 - **Scan** : la racine est d'abord listée seule, car l'API refuse `depth=unlimited` sur la racine. Chaque dossier de premier niveau est ensuite listé en profondeur, par pages de 1000 éléments. Si un dossier ne peut pas être listé, il garde son contenu du scan précédent et un avertissement reste affiché dans l'onglet Stats jusqu'au prochain scan complet.
 - **Chargement des versions** : il se fait à la demande, quand on ouvre un fichier ou qu'on calcule un aperçu. Cela coûte une requête par fichier, et une ETA est affichée.
