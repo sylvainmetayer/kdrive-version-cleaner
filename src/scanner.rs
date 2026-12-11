@@ -1,5 +1,5 @@
+use crate::db::DbPaths;
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,7 +17,7 @@ use crate::events::AppEvent;
 /// puis les dossiers de premier niveau en profondeur illimitée, plusieurs à la fois.
 /// Un dossier en échec est signalé et garde son contenu du scan précédent ;
 /// si tous échouent, le cache n'est pas modifié.
-pub async fn scan(client: Client, db_path: PathBuf, drive_id: i64, tx: UnboundedSender<AppEvent>) {
+pub async fn scan(client: Client, db_path: DbPaths, drive_id: i64, tx: UnboundedSender<AppEvent>) {
     let result = run(&client, db_path, drive_id, &tx).await;
     let _ = tx.send(AppEvent::ScanDone(result.map_err(|e| format!("{e:#}"))));
 }
@@ -91,7 +91,7 @@ impl Progress<'_> {
 
 async fn run(
     client: &Client,
-    db_path: PathBuf,
+    db_path: DbPaths,
     drive_id: i64,
     tx: &UnboundedSender<AppEvent>,
 ) -> Result<Vec<String>> {

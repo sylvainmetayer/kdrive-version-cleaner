@@ -37,7 +37,7 @@ fn no_cancel() -> Arc<AtomicBool> {
 #[tokio::test]
 async fn prepare_then_execute_keep_last() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let db = seed(&db_path);
     let server = MockServer::start().await;
     mock_versions(&server, 20, budget_versions()).await;
@@ -116,7 +116,7 @@ async fn prepare_then_execute_keep_last() {
 #[tokio::test]
 async fn prepare_manual_ignores_protected_and_reports_errors() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let db = seed(&db_path);
     let server = MockServer::start().await;
     mock_versions(&server, 20, budget_versions()).await;
@@ -150,7 +150,7 @@ async fn prepare_manual_ignores_protected_and_reports_errors() {
 #[tokio::test]
 async fn cancelled_operations_stop_early() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let db = seed(&db_path);
     let server = MockServer::start().await;
     let cancel = Arc::new(AtomicBool::new(true));
@@ -178,6 +178,7 @@ async fn cancelled_operations_stop_early() {
             version_id: 1,
             created_at: 0,
             size: 1,
+            listed_at: kdvc::now(),
         }],
         ..Default::default()
     };
@@ -190,7 +191,7 @@ async fn cancelled_operations_stop_early() {
 #[tokio::test]
 async fn load_versions_uses_cache_then_api() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let mut db = seed(&db_path);
     let server = MockServer::start().await;
     // a.txt : le scan ne voyait aucune ancienne version, l'API en renvoie 3.
@@ -219,17 +220,12 @@ async fn load_versions_uses_cache_then_api() {
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
-async fn prepare_plan(
-    db_path: &std::path::Path,
-    server: &MockServer,
-    file_id: i64,
-    rule: Rule,
-) -> Plan {
+async fn prepare_plan(db_path: &DbPaths, server: &MockServer, file_id: i64, rule: Rule) -> Plan {
     let db = kdvc::db::Db::open(db_path).unwrap();
     let (tx, mut rx) = unbounded_channel();
     cleaner::prepare(
         client(server),
-        db_path.to_path_buf(),
+        db_path.clone(),
         DRIVE,
         vec![db.entry(DRIVE, file_id).unwrap().unwrap()],
         rule,
@@ -243,21 +239,22 @@ async fn prepare_plan(
 #[tokio::test]
 async fn list_matching_scan_has_only_old_versions() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // notes.md : le scan annonce 2 anciennes versions pour 100 octets, la liste
     // concorde. La version courante n'y figure pas : rien n'est protégé d'office.
     let now = kdvc::now();
-    mock_versions(
-        &server,
-        30,
-        serde_json::json!([
-            {"id": 31, "size": 60, "created_at": now - DAY, "keep_forever": false},
-            {"id": 30, "size": 40, "created_at": now - 50 * DAY, "keep_forever": false},
-        ]),
-    )
-    .await;
+    let v30 = serde_json::json!({"id": 30, "size": 40, "created_at": now - 50 * DAY, "keep_forever": false});
+    let both = serde_json::json!({
+        "result": "success", "page": 1, "pages": 1,
+        "data": [{"id": 31, "size": 60, "created_at": now - DAY, "keep_forever": false}, v30],
+    });
+    // Chaque aperçu relit l'API : deux lectures avant la suppression de la 31…
+    mock_versions_once(&server, 30, both.clone()).await;
+    mock_versions_once(&server, 30, both).await;
+    // … puis le serveur ne renvoie plus que la 30.
+    mock_versions(&server, 30, serde_json::json!([v30])).await;
 
     // La courante (hors liste) occupe la première des 2 places : seule la 30 part.
     let plan = prepare_plan(&db_path, &server, 30, Rule::KeepLast(2)).await;
@@ -292,26 +289,20 @@ async fn list_matching_scan_has_only_old_versions() {
     assert_eq!((e.nb_versions, e.versions_size), (1, 40));
     assert_eq!((e.scan_versions, e.scan_versions_size), (Some(1), Some(40)));
 
-    // Liste en cache (sans la 31) toujours conforme : la 30 reste supprimable.
+    // Liste relue (sans la 31) toujours conforme au scan ajusté : la 30 reste supprimable.
     let plan = prepare_plan(&db_path, &server, 30, Rule::AllButCurrent).await;
     let ids: Vec<i64> = plan.items.iter().map(|i| i.version_id).collect();
     assert_eq!(ids, vec![30]);
-    // Une seule requête GET /versions : le reste vient du cache.
-    let gets = server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .filter(|r| r.method.as_str() == "GET")
-        .count();
-    assert_eq!(gets, 1);
+    // Une requête GET /versions par aperçu, jamais le cache ; aucune pour l'exécution
+    // d'un plan récent.
+    assert_eq!(gets(&server).await, 3);
     server.verify().await;
 }
 
 #[tokio::test]
 async fn list_not_matching_scan_protects_newest() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // Une version de plus que le scan : la plus récente peut être la courante.
@@ -342,6 +333,7 @@ fn plan_of(items: impl IntoIterator<Item = (i64, i64)>) -> Plan {
                 version_id,
                 created_at: 0,
                 size: 1,
+                listed_at: kdvc::now(),
             })
             .collect(),
         ..Default::default()
@@ -355,14 +347,14 @@ fn budget_plan(ids: std::ops::RangeInclusive<i64>) -> Plan {
 
 /// Exécute `plan`, puis renvoie le bilan, le journal et le nombre de DELETE reçus.
 async fn run_plan(
-    db_path: &std::path::Path,
+    db_path: &DbPaths,
     server: &MockServer,
     plan: Plan,
 ) -> (ExecSummary, Vec<kdvc::db::LogEntry>, usize) {
     let (tx, mut rx) = unbounded_channel();
     cleaner::execute(
         client(server),
-        db_path.to_path_buf(),
+        db_path.clone(),
         DRIVE,
         plan,
         tx,
@@ -395,6 +387,7 @@ fn notes_plan() -> Plan {
             version_id: 30,
             created_at: 0,
             size: 40,
+            listed_at: kdvc::now(),
         }],
         ..Default::default()
     }
@@ -417,7 +410,7 @@ fn notes_versions(ids: &[i64]) -> serde_json::Value {
 #[tokio::test]
 async fn ambiguous_delete_confirmed_by_reading_counts_as_deleted() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -447,7 +440,7 @@ async fn ambiguous_delete_confirmed_by_reading_counts_as_deleted() {
 #[tokio::test]
 async fn ambiguous_delete_still_listed_is_a_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -463,7 +456,7 @@ async fn ambiguous_delete_still_listed_is_a_failure() {
 #[tokio::test]
 async fn timed_out_delete_confirmed_by_reading_counts_as_deleted() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))
@@ -502,7 +495,7 @@ async fn timed_out_delete_confirmed_by_reading_counts_as_deleted() {
 #[tokio::test]
 async fn failed_verification_keeps_the_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -524,7 +517,7 @@ async fn failed_verification_keeps_the_failure() {
 #[tokio::test]
 async fn incoherent_list_never_confirms_a_deletion() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // La 30 manque, mais la 31 aussi (une autre à sa place) : rien n'est prouvé.
@@ -541,7 +534,7 @@ async fn incoherent_list_never_confirms_a_deletion() {
 #[tokio::test]
 async fn confirmed_deletion_resets_the_failure_count() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // 4 fichiers en échec, 1 suppression confirmée par relecture, 4 en échec.
@@ -563,7 +556,7 @@ async fn confirmed_deletion_resets_the_failure_count() {
 #[tokio::test]
 async fn unauthorized_stops_the_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 20, 1, 401).await;
@@ -581,7 +574,7 @@ async fn unauthorized_stops_the_batch() {
 #[tokio::test]
 async fn consecutive_forbidden_files_stop_the_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // Token valide mais sans les droits : 5 fichiers distincts en 403, puis arrêt.
@@ -605,7 +598,7 @@ async fn consecutive_forbidden_files_stop_the_batch() {
 #[tokio::test]
 async fn a_success_resets_the_failure_count() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // 4 fichiers en échec, 1 succès, 4 fichiers en échec : jamais 5 d'affilée.
@@ -624,7 +617,7 @@ async fn a_success_resets_the_failure_count() {
 #[tokio::test]
 async fn an_isolated_forbidden_does_not_stop_the_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // Droits insuffisants sur un seul fichier : échec ordinaire, le lot continue.
@@ -643,7 +636,7 @@ async fn an_isolated_forbidden_does_not_stop_the_batch() {
 #[tokio::test]
 async fn many_failures_on_one_file_do_not_stop_the_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // Toutes les versions de budget.xlsx échouent (droits, corbeille…) : un seul
@@ -665,7 +658,7 @@ async fn many_failures_on_one_file_do_not_stop_the_batch() {
 #[tokio::test]
 async fn interleaved_failures_count_each_file_once() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     // Versions non contiguës de 2 fichiers en échec : 2 fichiers, pas 6 échecs.
@@ -710,7 +703,7 @@ fn notes_both_plan() -> Plan {
 
 async fn last_version_reread_as(body: serde_json::Value) {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 200).await;
@@ -761,7 +754,7 @@ fn budget_plan_800(ids: std::ops::RangeInclusive<i64>) -> Plan {
 #[tokio::test]
 async fn second_version_of_a_file_confirmed_by_reading() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 20, 1, 200).await;
@@ -779,7 +772,7 @@ async fn second_version_of_a_file_confirmed_by_reading() {
 #[tokio::test]
 async fn two_ambiguous_deletes_on_the_same_file() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 20, 1, 500).await;
@@ -806,7 +799,7 @@ async fn two_ambiguous_deletes_on_the_same_file() {
 #[tokio::test]
 async fn version_added_since_scan_is_not_proof() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -822,7 +815,7 @@ async fn version_added_since_scan_is_not_proof() {
 #[tokio::test]
 async fn not_found_is_a_plain_failure_without_reread() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 404).await;
@@ -837,7 +830,7 @@ async fn not_found_is_a_plain_failure_without_reread() {
 #[tokio::test]
 async fn reread_is_tried_once() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -860,7 +853,7 @@ async fn reread_is_tried_once() {
 #[tokio::test]
 async fn unauthorized_reread_stops_the_batch() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     mock_delete(&server, 30, 30, 500).await;
@@ -895,7 +888,7 @@ impl wiremock::Respond for CancelThenFail {
 #[tokio::test]
 async fn cancel_skips_the_reread_but_logs_the_version() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     seed(&db_path);
     let server = MockServer::start().await;
     let cancel = no_cancel();
@@ -919,4 +912,282 @@ async fn cancel_skips_the_reread_but_logs_the_version() {
     let note = log[0].error.as_deref().unwrap();
     assert!(note.contains("relecture annulée"), "{note}");
     server.verify().await;
+}
+
+// ---------- journal : intention avant le DELETE ----------
+
+/// Répond 200 au DELETE après avoir relevé l'état du journal au moment de la requête.
+struct JournalAtDelete(DbPaths, Arc<std::sync::Mutex<Vec<kdvc::db::LogEntry>>>);
+
+impl wiremock::Respond for JournalAtDelete {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        let log = kdvc::db::Db::open(&self.0).unwrap().log(DRIVE).unwrap();
+        *self.1.lock().unwrap() = log;
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"result": "success", "data": true}))
+    }
+}
+
+#[tokio::test]
+async fn intent_is_logged_before_the_delete_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    let server = MockServer::start().await;
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    Mock::given(method("DELETE"))
+        .respond_with(JournalAtDelete(db_path.clone(), seen.clone()))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let (summary, log, _) = run_plan(&db_path, &server, notes_plan()).await;
+    // Pendant la requête : une ligne d'intention, à l'issue inconnue.
+    let seen = std::mem::take(&mut *seen.lock().unwrap());
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].pending && !seen[0].ok && seen[0].version_id == 30);
+    assert_eq!(seen[0].error.as_deref(), Some(kdvc::db::PENDING_NOTE));
+    // Après : la même ligne porte l'issue.
+    assert_eq!(summary.deleted, 1);
+    assert_eq!(log.len(), 1);
+    assert!(log[0].ok && !log[0].pending && log[0].error.is_none());
+    // Plan récent : aucune relecture avant le DELETE.
+    assert_eq!(gets(&server).await, 0);
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn interrupted_delete_leaves_an_unknown_outcome_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+        .mount(&server)
+        .await;
+
+    // kdvc s'arrête (terminal fermé, signal, panique) pendant que le DELETE est en vol.
+    let (tx, _rx) = unbounded_channel();
+    let task = tokio::spawn(cleaner::execute(
+        client(&server),
+        db_path.clone(),
+        DRIVE,
+        notes_plan(),
+        tx,
+        no_cancel(),
+    ));
+    let sent = async {
+        while deletes(&server).await == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), sent)
+        .await
+        .expect("DELETE jamais envoyé");
+    task.abort();
+    let _ = task.await;
+
+    let mut db = kdvc::db::Db::open(&db_path).unwrap();
+    let log = db.log(DRIVE).unwrap();
+    assert_eq!(log.len(), 1);
+    assert!(log[0].pending && !log[0].ok && log[0].version_id == 30);
+    // Au démarrage suivant : signalée une fois, la référence du scan est oubliée.
+    assert_eq!(db.close_pending(DRIVE).unwrap(), 1);
+    assert_eq!(db.close_pending(DRIVE).unwrap(), 0);
+    assert_eq!(db.entry(DRIVE, 30).unwrap().unwrap().scan(), None);
+    assert!(db.log(DRIVE).unwrap()[0].pending);
+}
+
+/// Fait échouer les écritures `op` (INSERT ou UPDATE) dans le journal.
+fn break_journal(db_path: &DbPaths, op: &str) {
+    let conn = rusqlite::Connection::open(&db_path.journal).unwrap();
+    conn.execute_batch(&format!(
+        "CREATE TRIGGER journal_en_panne BEFORE {op} ON deletions
+         BEGIN SELECT RAISE(FAIL, 'journal en panne'); END;"
+    ))
+    .unwrap();
+}
+
+#[tokio::test]
+async fn without_a_journal_no_delete_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    break_journal(&db_path, "INSERT");
+    let server = MockServer::start().await;
+
+    let (summary, log, deletes) = run_plan(&db_path, &server, budget_plan(1..=3)).await;
+    assert_eq!((summary.deleted, summary.failed, deletes), (0, 0, 0));
+    assert!(log.is_empty());
+    let stopped = summary.stopped.unwrap();
+    assert!(stopped.contains("journal"), "{stopped}");
+    assert!(stopped.contains("3 version(s) non tentée(s)"), "{stopped}");
+    assert!(
+        summary
+            .errors
+            .iter()
+            .any(|e| e.contains("journal en panne")),
+        "{:?}",
+        summary.errors
+    );
+}
+
+#[tokio::test]
+async fn unwritable_outcome_stops_the_batch_and_keeps_the_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    break_journal(&db_path, "UPDATE");
+    let server = MockServer::start().await;
+    mock_delete(&server, 20, 1, 200).await;
+
+    let (summary, log, deletes) = run_plan(&db_path, &server, budget_plan(1..=3)).await;
+    // La première suppression a eu lieu ; les suivantes ne partent pas sans journal.
+    assert_eq!((summary.deleted, deletes), (1, 1));
+    let stopped = summary.stopped.unwrap();
+    assert!(stopped.contains("journal"), "{stopped}");
+    assert!(stopped.contains("2 version(s) non tentée(s)"), "{stopped}");
+    // Sa trace reste au journal, avec une issue inconnue.
+    assert_eq!(log.len(), 1);
+    assert!(log[0].pending && log[0].version_id == 1);
+    server.verify().await;
+}
+
+// ---------- keep_forever : liste périmée ----------
+
+fn budget_versions_keeping(kept: &[i64]) -> serde_json::Value {
+    let mut list = budget_versions();
+    for v in list.as_array_mut().unwrap() {
+        if kept.contains(&v["id"].as_i64().unwrap()) {
+            v["keep_forever"] = true.into();
+        }
+    }
+    list
+}
+
+#[tokio::test]
+async fn preview_ignores_a_cache_older_than_a_keep_forever() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    let mut db = seed(&db_path);
+    let server = MockServer::start().await;
+    // Premier chargement (fenêtre des versions) : la 4 n'est pas protégée.
+    mock_versions_once(
+        &server,
+        20,
+        serde_json::json!({"result": "success", "data": budget_versions(), "page": 1, "pages": 1}),
+    )
+    .await;
+    // Entre-temps, la 4 est marquée « conserver » dans kDrive.
+    mock_versions(&server, 20, budget_versions_keeping(&[4])).await;
+
+    let c = client(&server);
+    let cached = cleaner::load_versions(&c, &mut db, DRIVE, 20)
+        .await
+        .unwrap();
+    assert!(!cached.iter().find(|v| v.id == 4).unwrap().keep_forever);
+    // Le cache a moins d'une heure, mais l'aperçu relit l'API.
+    let plan = prepare_plan(&db_path, &server, 20, Rule::Manual([4, 3].into())).await;
+    let ids: Vec<i64> = plan.items.iter().map(|i| i.version_id).collect();
+    assert_eq!(ids, vec![3]);
+    assert_eq!(gets(&server).await, 2);
+    // Le cache suit : la fenêtre des versions affichera la 4 comme protégée.
+    let cached = cleaner::load_versions(&c, &mut db, DRIVE, 20)
+        .await
+        .unwrap();
+    assert!(cached.iter().find(|v| v.id == 4).unwrap().keep_forever);
+    assert_eq!(gets(&server).await, 2);
+}
+
+/// Plan sur budget.xlsx dont la liste a été lue il y a trop longtemps.
+fn old_budget_plan(ids: &[i64]) -> Plan {
+    let mut plan = plan_of(ids.iter().map(|v| (20, *v)));
+    for item in &mut plan.items {
+        item.listed_at = kdvc::now() - cleaner::PLAN_MAX_AGE_SECS - 1;
+    }
+    plan
+}
+
+#[tokio::test]
+async fn old_plan_is_reread_and_spares_what_became_protected() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    let server = MockServer::start().await;
+    // Depuis l'aperçu : la 3 est marquée « conserver », la 9 a disparu, et la 5 est
+    // la plus récente d'une liste qui ne correspond pas au scan (donc protégée).
+    mock_versions(&server, 20, budget_versions_keeping(&[3])).await;
+    mock_delete(&server, 20, 1, 200).await;
+    mock_delete(&server, 20, 4, 200).await;
+
+    let plan = old_budget_plan(&[5, 4, 3, 9, 1]);
+    let (summary, log, deletes) = run_plan(&db_path, &server, plan).await;
+    assert_eq!(
+        (summary.deleted, summary.failed, summary.skipped, deletes),
+        (2, 0, 3, 2)
+    );
+    assert_eq!(summary.stopped, None);
+    // Une seule relecture pour le fichier, pas une par version.
+    assert_eq!(gets(&server).await, 1);
+    // Seuls les DELETE envoyés sont au journal ; les versions écartées sont au bilan.
+    let mut logged: Vec<i64> = log.iter().map(|e| e.version_id).collect();
+    logged.sort();
+    assert_eq!(logged, vec![1, 4]);
+    for v in [5, 3, 9] {
+        let needle = format!("(version {v}) : non supprimée");
+        assert!(
+            summary.errors.iter().any(|e| e.contains(&needle)),
+            "{:?}",
+            summary.errors
+        );
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn old_plan_with_an_unreadable_list_deletes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/3/drive/{DRIVE}/files/20/versions")))
+        .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "result": "error", "error": {"code": "forbidden"}
+        })))
+        .mount(&server)
+        .await;
+
+    let (summary, log, deletes) = run_plan(&db_path, &server, old_budget_plan(&[3, 1])).await;
+    assert_eq!((summary.deleted, summary.skipped, deletes), (0, 2, 0));
+    assert!(log.is_empty());
+    assert!(
+        summary.errors[0].contains("illisible"),
+        "{:?}",
+        summary.errors
+    );
+    // L'échec de relecture vaut pour tout le fichier : une seule requête.
+    assert_eq!(gets(&server).await, 1);
+}
+
+#[tokio::test]
+async fn unauthorized_reread_of_an_old_plan_stops_the_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    seed(&db_path);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/3/drive/{DRIVE}/files/20/versions")))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "result": "error", "error": {"code": "not_authorized"}
+        })))
+        .mount(&server)
+        .await;
+
+    let (summary, _, deletes) = run_plan(&db_path, &server, old_budget_plan(&[3, 1])).await;
+    assert_eq!((summary.skipped, deletes), (1, 0));
+    let stopped = summary.stopped.unwrap();
+    assert!(stopped.contains("HTTP 401"), "{stopped}");
+    assert_eq!(gets(&server).await, 1);
 }

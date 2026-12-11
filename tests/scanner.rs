@@ -14,9 +14,9 @@ fn listing(data: serde_json::Value, cursor: Option<&str>) -> ResponseTemplate {
     }))
 }
 
-async fn run_scan(server: &MockServer, db_path: &std::path::Path) -> Result<Vec<String>, String> {
+async fn run_scan(server: &MockServer, db_path: &DbPaths) -> Result<Vec<String>, String> {
     let (tx, mut rx) = unbounded_channel();
-    kdvc::scanner::scan(client(server), db_path.to_path_buf(), DRIVE, tx).await;
+    kdvc::scanner::scan(client(server), db_path.clone(), DRIVE, tx).await;
     let mut progressed = false;
     while let Some(ev) = rx.recv().await {
         match ev {
@@ -72,7 +72,7 @@ async fn mount_root(server: &MockServer) {
 #[tokio::test]
 async fn full_then_partial_scan() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     Db::open(&db_path)
         .unwrap()
         .upsert_drives(&[kdvc::api::Drive {
@@ -131,7 +131,8 @@ async fn full_then_partial_scan() {
     );
 
     // Base vierge : /Photos en échec n'a rien en cache, le message ne prétend pas le contraire.
-    let fresh = dir.path().join("fresh.db");
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let fresh = DbPaths::in_dir(fresh_dir.path());
     Db::open(&fresh)
         .unwrap()
         .upsert_drives(&[kdvc::api::Drive {
@@ -148,7 +149,7 @@ async fn full_then_partial_scan() {
 #[tokio::test]
 async fn scan_fails_when_root_or_all_dirs_fail() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let server = MockServer::start().await;
     // Racine introuvable.
     assert!(run_scan(&server, &db_path).await.is_err());
@@ -169,7 +170,7 @@ async fn scan_fails_when_root_or_all_dirs_fail() {
 #[tokio::test]
 async fn top_level_dirs_are_listed_concurrently() {
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("cache.db");
+    let db_path = DbPaths::in_dir(dir.path());
     let n = kdvc::scanner::SCAN_CONCURRENCY as i64;
     let server = MockServer::start().await;
     let dirs: Vec<_> = (0..n)
