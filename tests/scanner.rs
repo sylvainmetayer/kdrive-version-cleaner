@@ -172,6 +172,8 @@ async fn top_level_dirs_are_listed_concurrently() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = DbPaths::in_dir(dir.path());
     let n = kdvc::scanner::SCAN_CONCURRENCY as i64;
+    // Large devant le reste du scan (SQLite sur un runner Windows : une seconde).
+    let delay = std::time::Duration::from_secs(1);
     let server = MockServer::start().await;
     let dirs: Vec<_> = (0..n)
         .map(|i| json!({"id": 100 + i, "name": format!("d{i}"), "type": "dir", "parent_id": 1}))
@@ -184,15 +186,15 @@ async fn top_level_dirs_are_listed_concurrently() {
     for i in 0..n {
         Mock::given(method("GET"))
             .and(path(format!("/3/drive/{DRIVE}/files/{}/files", 100 + i)))
-            .respond_with(listing(json!([]), None).set_delay(std::time::Duration::from_millis(400)))
+            .respond_with(listing(json!([]), None).set_delay(delay))
             .mount(&server)
             .await;
     }
     let started = std::time::Instant::now();
     assert_eq!(run_scan(&server, &db_path).await, Ok(vec![]));
-    // En séquentiel, il faudrait n × 400 ms.
+    // En séquentiel, il faudrait n × `delay`.
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(400 * n as u64 - 200),
+        started.elapsed() < delay * n as u32,
         "{:?}",
         started.elapsed()
     );
