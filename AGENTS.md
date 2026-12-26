@@ -101,6 +101,10 @@ Toute modification de `rules.rs`, `cleaner.rs` ou des appels DELETE doit être a
 - `release.yml` : se déclenche sur un tag `vX.Y.Z`, qui doit être égal à `version` dans `Cargo.toml`. Il produit les binaires de 6 cibles, avec SHA-256 et attestation de provenance.
 - Dépendances : **Renovate** (`renovate.json`). Dependabot n'est pas utilisé pour les mises à jour.
 
+## Site (`site/`)
+
+Site de présentation (Eleventy, https://kdvc.sylvain.dev), indépendant du binaire : voir `site/README.md`. Vérifier avec `npm test` dans `site/`. Les liens de téléchargement suivent `version` dans `Cargo.toml` et les noms d'archives de `release.yml` ; un changement d'écran de la TUI demande de relancer `site/captures/capturer.sh`. `site/captures/serveur.py` est un faux serveur kDrive, utilisable aussi pour essayer la TUI à la main (`KDVC_API_URL`).
+
 ## Conventions
 
 - Suivez le style existant : modules courts, `anyhow::Result`, erreurs contextualisées (`with_context`), pas d'`unwrap()` hors tests.

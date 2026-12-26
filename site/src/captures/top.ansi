@@ -1,0 +1,24 @@
+[1m kDrive Version Cleaner [0m                                                                 [1m[38;5;6mMon kDrive[0;2m  scan : 2026-12-27 00:01
+[0m 1 Stats │ 2 Explorateur │ [1;4m[38;5;6m3 Top fichiers[0m │ 4 Recherche │ 5 Journal
+╭[1m[38;5;6m Top fichiers par espace de versions (146) [0m───────────────────────────────────────────────────────────────────────────────╮
+│[1;4m  Nom                                                         Anc. vers. Poids vers            Taille     Modifié         [0m│
+│[1m[48;5;8m▶ /Sauvegardes/machine-virtuelle.qcow2                        14         [38;5;3m79,5 Go   [39m [38;5;3m██████████[39m 6,0 Go     2026-12-19 22:44[0m│
+│  /Sauvegardes/notes-serveur.tar.zst                          28         [38;5;3m33,7 Go   [39m [38;5;3m████      [39m 1,3 Go     2026-12-25 20:16│
+│  /Projets/Catalogue/catalogue-2026.indd                      63         [38;5;3m23,2 Go   [39m [38;5;3m███       [39m 412,0 Mo   2026-12-21 22:21│
+│  /Projets/Catalogue/couverture.psd                           22         [38;5;3m16,3 Go   [39m [38;5;3m██        [39m 880,0 Mo   2026-12-18 18:05│
+│  /Projets/Film/montage-final.mp4                             6          [38;5;3m15,9 Go   [39m [38;5;3m██        [39m 3,0 Go     2026-12-18 17:03│
+│  /Projets/Catalogue/planches-produits.ai                     37         [38;5;3m8,2 Go    [39m [38;5;3m█         [39m 240,0 Mo   2026-12-20 18:13│
+│  /Documents/presentation-asso.pptx                           31         [38;5;3m4,5 Go    [39m [38;5;3m█         [39m 155,0 Mo   2026-12-21 17:10│
+│  /Documents/memoire.docx                                     74         [38;5;3m3,5 Go    [39m [38;5;3m          [39m 64,0 Mo    2026-12-25 16:06│
+│  /Comptabilité/compta-2026.ods                               88         [38;5;3m1,4 Go    [39m [38;5;3m          [39m 18,0 Mo    2026-12-24 19:05│
+│  /Projets/Film/montage.kdenlive                              72         [38;5;3m613,3 Mo  [39m [38;5;3m          [39m 9,0 Mo     2026-12-18 19:07│
+│  /Comptabilité/factures-clients.xlsx                         46         [38;5;3m477,4 Mo  [39m [38;5;3m          [39m 11,0 Mo    2026-12-18 21:36│
+│  /Documents/scan-dossier.pdf                                 3          [38;5;3m245,1 Mo  [39m [38;5;3m          [39m 90,0 Mo    2026-12-18 19:29│
+│  /Projets/Catalogue/tarifs.xlsx                              58         [38;5;3m220,1 Mo  [39m [38;5;3m          [39m 4,0 Mo     2026-12-18 19:32│
+│  /Sauvegardes/coffre.kdbx                                    41         [38;5;3m116,7 Mo  [39m [38;5;3m          [39m 3,0 Mo     2026-12-22 16:46│
+│  /Comptabilité/budget-previsionnel.xlsx                      19         [38;5;3m36,3 Mo   [39m [38;5;3m          [39m 2,0 Mo     2026-12-25 13:06│
+│  /Photos/2025/IMG_0180.jpg                                   1          [38;5;3m13,9 Mo   [39m [38;5;3m          [39m 14,0 Mo    2026-12-22 15:56│
+│  /Photos/2024/IMG_0854.jpg                                   1          [38;5;3m13,6 Mo   [39m [38;5;3m          [39m 13,7 Mo    2026-12-22 15:31│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+[38;5;3mScan terminé : 6 381 fichiers, 146 versionnés.
+[2m[39m↑↓ naviguer · Entrée versions · c nettoyer le fichier · C nettoyer tout le top · r rescanner · ? aide · q quitter

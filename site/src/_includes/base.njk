@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<meta name="description" content="{{ description }}">
+{% if noindex %}<meta name="robots" content="noindex">
+{% else %}<link rel="canonical" href="{{ site.url }}{{ page.url }}">
+<meta property="og:type" content="{{ 'article' if ordre else 'website' }}">
+<meta property="og:site_name" content="kdvc">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="{{ site.url }}{{ page.url }}">
+<meta property="og:image" content="{{ site.url }}/og/{{ page.fileSlug or 'accueil' }}.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{ h1 }}">
+<meta name="twitter:card" content="summary_large_image">
+{% endif %}
+<meta name="theme-color" content="#f8fafd">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/copier.js" defer></script>
+{% if not noindex %}{% include "donnees.njk" %}{% endif %}
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="bar">
+  <div class="container bar__in">
+    <a class="wordmark" href="/" aria-label="kdvc, accueil">kdvc</a>
+    <nav class="bar__nav" aria-label="Navigation principale">
+      <a href="/#guides">Guides</a>
+      <a href="/installer-kdvc/">Installer</a>
+      <a href="{{ site.repo }}">Code source</a>
+    </nav>
+  </div>
+</header>
+<main id="contenu">
+{{ content | safe }}
+</main>
+<footer class="pied">
+  <div class="container pied__in">
+    <p class="pied__texte"><strong>kdvc est un projet indépendant, sans lien avec Infomaniak.</strong> kDrive et my kSuite sont des services d'Infomaniak. L'outil est écrit par <a href="{{ site.author.url }}">{{ site.author.name }}</a>, gratuit et publié sous <a href="{{ site.repo }}/blob/main/LICENSE">licence MIT</a>. Un problème ? <a href="{{ site.repo }}/issues">Signalez-le sur GitHub</a>. Ce site ne dépose aucun cookie et ne mesure pas votre visite ; il est hébergé par Cloudflare Pages.</p>
+    <ul class="pied__liens">
+      {%- for g in collections.guides %}
+      <li><a href="{{ g.url }}">{{ g.data.court }}</a></li>
+      {%- endfor %}
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Lu par Cloudflare Pages à la racine du projet (site/). Avec ce fichier, Pages ignore
+# mise.toml : la version de Node vient de [vars], identique à mise.toml et .node-version
+# (vérifié par test/site.test.mjs).
+name = "kdvc"
+pages_build_output_dir = "_site"
+compatibility_date = "2026-12-01"
+
+[vars]
+NODE_VERSION = "26.15.0"
