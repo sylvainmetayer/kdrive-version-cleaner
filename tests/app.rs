@@ -497,10 +497,16 @@ async fn preview_keeps_the_file_name_on_a_narrow_terminal() {
     h.app.overlay = Overlay::Preview {
         plan: Plan {
             items: vec![item],
+            files_affected: 1,
+            files_checked: 1200,
+            total_size: 1000,
             ..Default::default()
         },
         state: Default::default(),
     };
     let screen = h.screen();
     assert!(screen.contains("budget-definitif.xlsx"), "{screen}");
+    let scan = kdvc::ui::fmt_date(h.app.drive.as_ref().unwrap().scanned_at.unwrap());
+    assert!(screen.contains(&format!("au scan du {scan})")), "{screen}");
+    assert!(screen.contains("libère 1000 o"), "{screen}");
 }
