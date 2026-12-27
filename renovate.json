@@ -20,6 +20,15 @@
       "matchStrings": ["--pin (?<currentValue>v\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "github/gh-actions-lock",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "NODE_VERSION de site/wrangler.toml (build Cloudflare Pages), égal à site/mise.toml et site/.node-version",
+      "managerFilePatterns": ["/^site/wrangler\\.toml$/"],
+      "matchStrings": ["NODE_VERSION\\s*=\\s*\"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version",
+      "versioningTemplate": "node"
     }
   ],
   "vulnerabilityAlerts": {
