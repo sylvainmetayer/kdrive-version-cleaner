@@ -19,7 +19,9 @@
 <meta property="og:image:alt" content="{{ h1 }}">
 <meta name="twitter:card" content="summary_large_image">
 {% endif %}
-<meta name="theme-color" content="#f8fafd">
+{# Propriété du site pour Bing Webmaster Tools : à garder, il la relit. #}
+{% if page.url == "/" %}<meta name="msvalidate.01" content="0AB8F0B21651EB44A8E45CC7A43ACCA4">
+{% endif %}<meta name="theme-color" content="#f8fafd">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
