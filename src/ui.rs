@@ -882,15 +882,10 @@ fn draw_preview(
         Line::from(vec![
             Span::raw("Règle : ").dim(),
             Span::raw(plan.rule.clone()).bold(),
-            // Un fichier déplacé depuis garde ici son ancien chemin.
-            Span::raw(scanned_at.map_or(String::new(), |t| {
-                format!(" — emplacements au scan du {}", fmt_date(t))
-            }))
-            .dim(),
         ]),
         Line::from(vec![
             Span::raw(format!(
-                "{} version(s) à supprimer dans {} fichier(s) ({} analysés) — espace libéré : ",
+                "{} version(s) à supprimer ({} fichier(s) sur {}), libère ",
                 fmt_count(plan.items.len() as i64),
                 fmt_count(plan.files_affected as i64),
                 fmt_count(plan.files_checked as i64)
@@ -904,7 +899,7 @@ fn draw_preview(
     if !plan.errors.is_empty() {
         lines.push(
             Line::from(format!(
-                "{} fichier(s) ignoré(s) (versions illisibles) : {}",
+                "{} ignoré(s) : {}",
                 plan.errors.len(),
                 plan.errors[0]
             ))
@@ -921,6 +916,10 @@ fn draw_preview(
             Cell::from(fmt_size(i.size)),
         ])
     });
+    // Un fichier déplacé depuis le scan garde ici son ancien chemin.
+    let file_header = scanned_at.map_or("Fichier".into(), |t| {
+        format!("Fichier (au scan du {})", fmt_date(t))
+    });
     let table = Table::new(
         rows,
         [
@@ -929,7 +928,10 @@ fn draw_preview(
             Constraint::Length(10),
         ],
     )
-    .header(Row::new(["Fichier", "Version du", "Taille"]).style(Style::new().bold().underlined()))
+    .header(
+        Row::new([file_header.as_str(), "Version du", "Taille"])
+            .style(Style::new().bold().underlined()),
+    )
     .row_highlight_style(highlight());
     f.render_stateful_widget(table, table_area, state);
     let text = if plan.items.is_empty() {
