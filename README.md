@@ -19,6 +19,8 @@
 
 Une petite application en terminal (TUI, en Rust avec ratatui) pour voir quelle place prennent les anciennes versions des fichiers d'un kDrive Infomaniak, puis les supprimer sans risque.
 
+Présentation, guides et téléchargements : **[kdvc.sylvain.dev](https://kdvc.sylvain.dev/)**
+
 ## Installation
 
 ### Avec [mise](https://mise.jdx.dev) (recommandé)
