@@ -1,0 +1,18 @@
+{%- set auteur = { "@type": "Person", "@id": site.author.id, "name": site.author.name, "url": site.author.url, "sameAs": site.author.sameAs } -%}
+{%- if ordre -%}
+{%- set graphe = [
+  auteur,
+  { "@type": "TechArticle", "headline": h1, "description": description, "inLanguage": "fr", "url": site.url + page.url, "mainEntityOfPage": site.url + page.url, "image": site.url + "/og/" + page.fileSlug + ".png", "dateModified": maj | dateIso, "author": { "@id": site.author.id } },
+  { "@type": "BreadcrumbList", "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "kdvc", "item": site.url + "/" },
+    { "@type": "ListItem", "position": 2, "name": court, "item": site.url + page.url }
+  ] }
+] -%}
+{%- else -%}
+{%- set graphe = [
+  auteur,
+  { "@type": "WebSite", "@id": site.url + "/#site", "name": site.name, "url": site.url + "/", "inLanguage": "fr" },
+  { "@type": "SoftwareApplication", "@id": site.url + "/#app", "name": site.name, "alternateName": "kDrive Version Cleaner", "description": description, "url": site.url + "/", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux, macOS, Windows", "softwareVersion": site.version, "downloadUrl": site.url + "/#telecharger", "installUrl": site.url + "/installer-kdvc/", "license": "https://opensource.org/license/mit", "sameAs": site.repo, "inLanguage": "fr", "isAccessibleForFree": true, "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }, "image": site.url + "/og/accueil.png", "author": { "@id": site.author.id } }
+] -%}
+{%- endif -%}
+<script type="application/ld+json">{{ { "@context": "https://schema.org", "@graph": graphe } | json | safe }}</script>

@@ -1,0 +1,30 @@
+---
+layout: base.njk
+---
+<article class="container guide">
+  <header class="guide__tete">
+    <nav class="fil" aria-label="Fil d'Ariane"><ol><li><a href="/">kdvc</a></li><li aria-current="page">{{ court }}</li></ol></nav>
+    <h1 class="display-s">{{ h1 }}</h1>
+    <p class="lead">{{ chapo }}</p>
+    <p class="guide__date">Mis à jour le <time datetime="{{ maj | dateIso }}">{{ maj | dateLongue }}</time></p>
+  </header>
+  <div class="guide__corps">
+    <div class="prose">
+{{ content | safe }}
+    </div>
+    <aside class="guide__cote">
+      <div class="cut guide__outil">
+        <h2 class="guide__titre" id="outil">kdvc</h2>
+        <p>L'outil gratuit qui montre et supprime les anciennes versions d'un kDrive.</p>
+        <a class="key key--primary" href="/#telecharger">Télécharger kdvc</a>
+      </div>
+      <nav aria-label="Autres guides">
+        <ul class="guide__autres">
+          {%- for g in collections.guides %}{% if g.url != page.url %}
+          <li><a href="{{ g.url }}">{{ g.data.court }}</a></li>
+          {%- endif %}{% endfor %}
+        </ul>
+      </nav>
+    </aside>
+  </div>
+</article>

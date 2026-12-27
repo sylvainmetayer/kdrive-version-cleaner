@@ -1,0 +1,131 @@
+---
+layout: base.njk
+permalink: /
+title: "Nettoyer les anciennes versions de votre kDrive avec kdvc"
+h1: Nettoyez les anciennes versions de votre kDrive
+description: "kdvc montre la place prise par les anciennes versions de vos fichiers kDrive, puis les supprime selon votre règle, après un aperçu. Gratuit, open source."
+maj: 2026-12-27
+---
+<section class="hero">
+  <div class="container hero__in">
+    <div class="hero__texte">
+      <h1>{{ h1 }}</h1>
+      <p class="lead">Un outil gratuit qui montre leur poids, puis les supprime selon votre règle.</p>
+      <div class="actes">
+        <a class="key key--primary" href="#telecharger">Télécharger kdvc</a>
+        <a class="key" href="#regle">Essayer une règle</a>
+      </div>
+    </div>
+    {% champ %}
+  </div>
+</section>
+
+<section class="montre">
+  <div class="container">
+    <div class="tete">
+      <h2>Les fichiers qui pèsent le plus</h2>
+      <p class="lead">kdvc parcourt votre drive et classe les fichiers par poids de leurs anciennes versions.</p>
+    </div>
+    {% ecran "top", "Onglet Top fichiers de kdvc : la machine virtuelle arrive en tête avec 14 anciennes versions qui pèsent 79,5 Go, devant une archive de notes à 33,7 Go et un catalogue InDesign à 23,2 Go.", "L'onglet « Top fichiers » dans un terminal, sur un drive d'exemple." %}
+  </div>
+</section>
+
+<section class="regle" id="regle">
+  <div class="container regle__in">
+    <div class="regle__texte">
+      <h2>Combien de versions garder ?</h2>
+      <p class="lead">Changez la règle : la liste montre ce qui partirait pour une machine virtuelle de 6 Go.</p>
+      <fieldset class="plateau">
+        <legend>Garder les dernières versions</legend>
+        <div class="plateau__touches cut">
+        {%- for c in exemple.choix %}
+        <input type="radio" name="garder" id="garder-{{ c.n }}" value="{{ c.n }}"{% if c.n == 5 %} checked{% endif %}><label class="key" for="garder-{{ c.n }}">{{ c.n }}</label>
+        {%- endfor %}
+        </div>
+      </fieldset>
+      <div class="gain" aria-live="polite">
+        {%- for c in exemple.choix %}
+        <p class="gain__un" data-garder="{{ c.n }}"><strong>{{ c.go }} Go</strong> libérés environ, avec {{ c.nombre }} versions en moins</p>
+        {%- endfor %}
+      </div>
+      <p class="petit">kdvc sait aussi supprimer les versions de plus de X jours, ou toutes sauf la courante. La règle vaut pour un fichier, un dossier ou tout le drive.</p>
+    </div>
+    <ol class="historique cut">
+      <li><span>Version courante</span><span class="mono">6,0 Go</span></li>
+      {%- for v in exemple.versions %}
+      <li><time datetime="{{ v.date }}">{{ v.date }}</time><span class="mono">{{ v.go | string | replace(".", ",") }}{% if v.go % 1 == 0 %},0{% endif %} Go</span></li>
+      {%- endfor %}
+    </ol>
+  </div>
+</section>
+
+<section class="graphite preuve">
+  <div class="container">
+    <div class="tete tete--duo">
+      <h2>Rien ne part sans votre « oui »</h2>
+      <p class="lead">kdvc relit la liste chez Infomaniak, vous montre chaque version, puis attend votre confirmation.</p>
+    </div>
+    {% ecran "apercu", "Aperçu avant nettoyage dans kdvc : la règle garde les 5 dernières versions, 71 versions seraient supprimées dans 3 fichiers et 86,0 Go libérés. Le titre précise que rien n'a encore été supprimé.", "L'aperçu. Entrée passe à la confirmation, où il faut taper « oui »." %}
+    <dl class="garde">
+      <div><dt>La version courante reste</dt><dd>En cas de doute sur la liste reçue, kdvc garde une version de plus.</dd></div>
+      <div><dt>Vos versions conservées aussi</dt><dd>Celles marquées « conserver indéfiniment » dans kDrive sont écartées.</dd></div>
+      <div><dt>Un journal, exportable en CSV</dt><dd>Chaque suppression y est inscrite avant d'être envoyée.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="compare">
+  <div class="container">
+    <div class="tete">
+      <h2>Ce que kdvc ajoute à kDrive</h2>
+    </div>
+    <table>
+      <thead><tr><th scope="col">Pour les anciennes versions</th><th scope="col">Interface web de kDrive</th><th scope="col">kdvc</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">En supprimer une seule</th><td>Oui</td><td>Oui</td></tr>
+        <tr><th scope="row">Toutes celles d'un fichier</th><td>Oui</td><td>Oui</td></tr>
+        <tr><th scope="row">Garder les 5 dernières</th><td>Non documenté</td><td>Oui</td></tr>
+        <tr><th scope="row">Celles de plus de 30 jours</th><td>Non documenté</td><td>Oui</td></tr>
+        <tr><th scope="row">Un dossier entier, avec aperçu</th><td>Non documenté</td><td>Oui</td></tr>
+      </tbody>
+    </table>
+    <p class="petit">D'après <a href="https://www.infomaniak.com/fr/support/faq/2384/restaurer-un-fichier-kdrive-a-sa-version-precedente">l'aide d'Infomaniak</a>, lue en décembre 2026.</p>
+  </div>
+</section>
+
+<section class="offre">
+  <div class="container">
+    <h2 class="offre__phrase">Sur l'offre gratuite my kSuite, les versions ne comptent pas dans le stockage : kdvc n'y libère rien.</h2>
+    <p class="lead">Ailleurs, l'aide d'Infomaniak indique qu'elles comptent. <a href="/liberer-espace-kdrive/">Voir le détail par offre</a></p>
+  </div>
+</section>
+
+<section class="guides" id="guides">
+  <div class="container guides__in">
+    <h2>Trois guides pour commencer</h2>
+    <ul>
+      {%- for g in collections.guides %}
+      <li><h3><a href="{{ g.url }}">{{ g.data.h1 }}</a></h3><p>{{ g.data.resume }}</p></li>
+      {%- endfor %}
+    </ul>
+  </div>
+</section>
+
+<section class="telecharger" id="telecharger">
+  <div class="container telecharger__in">
+    <div class="telecharger__texte">
+      <h2>Télécharger kdvc {{ site.version }}</h2>
+      <p class="lead">Un seul fichier à lancer dans un terminal, et un token Infomaniak à créer.</p>
+      <a class="key" href="/installer-kdvc/">Suivre l'installation</a>
+      <div class="telecharger__mise">
+        <p>Avec <a href="https://mise.jdx.dev">mise</a> :</p>
+        {% set commande = "mise use -g github:sylvainmetayer/kdrive-version-cleaner" %}{% include "commande.njk" %}
+      </div>
+    </div>
+    <ul class="paquets">
+      {%- for t in site.telechargements %}
+      <li><span class="paquets__nom">{{ t.systeme }}</span><span class="paquets__machine">{{ t.machine }}</span><a href="{{ t.url }}" download>Télécharger<span class="visually-hidden"> kdvc pour {{ t.systeme }}</span> <span class="mono">.{{ t.format }}</span></a></li>
+      {%- endfor %}
+    </ul>
+  </div>
+</section>

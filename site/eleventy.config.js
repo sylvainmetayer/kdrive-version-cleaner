@@ -1,0 +1,34 @@
+import { readFileSync } from 'node:fs';
+import { IdAttributePlugin } from '@11ty/eleventy';
+import { ansi, champ, fichiersDuTop, libere, typographie, versionsDuFichier } from './rendu.js';
+
+const capture = (nom) => readFileSync(`src/captures/${nom}.ansi`, 'utf8');
+const dateLongue = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+export default function config(eleventyConfig) {
+  eleventyConfig.addPlugin(IdAttributePlugin, { selector: 'h2' });
+  for (const f of ['fonts', 'assets', 'og']) eleventyConfig.addPassthroughCopy(`src/${f}`);
+  for (const f of ['_headers', 'favicon.svg', 'favicon.ico', 'apple-touch-icon.png']) eleventyConfig.addPassthroughCopy({ [`src/${f}`]: f });
+  eleventyConfig.addWatchTarget('src/captures/');
+
+  // Vraie sortie de kdvc, en texte : nette à toute taille, sans image à charger.
+  eleventyConfig.addShortcode('ecran', (nom, description, legende) =>
+    `<figure class="ecran"><div class="ecran__vue graphite cut" data-kind="product" role="region" tabindex="0" aria-label="Capture de kdvc, à faire défiler"><pre class="tui" role="img" aria-label="${description.replace(/"/g, '&quot;')}">${ansi(capture(nom))}</pre></div>${legende ? `<figcaption>${legende}</figcaption>` : ''}</figure>`);
+  eleventyConfig.addShortcode('champ', () => {
+    const top = fichiersDuTop(capture('top'));
+    return champ(['machine-virtuelle.qcow2', 'couverture.psd', 'notes-serveur.tar.zst'].map((nom) => top.find((f) => f.nom === nom)), 5);
+  });
+  eleventyConfig.addGlobalData('exemple', () => {
+    const versions = versionsDuFichier(capture('versions'));
+    return { versions, choix: [1, 2, 3, 5, 10].map((n) => ({ n, ...libere(versions, n) })) };
+  });
+
+  eleventyConfig.addCollection('guides', (api) => api.getFilteredByGlob('src/guides/*.md').sort((a, b) => a.data.ordre - b.data.ordre));
+  eleventyConfig.addFilter('dateLongue', (d) => dateLongue.format(d));
+  eleventyConfig.addFilter('dateIso', (d) => d.toISOString().slice(0, 10));
+  eleventyConfig.addFilter('json', (v) => JSON.stringify(v).replace(/</g, '\\u003c'));
+  eleventyConfig.addTransform('typographie', function (contenu) {
+    return this.page.outputPath?.endsWith('.html') ? typographie(contenu) : contenu;
+  });
+  return { dir: { input: 'src', output: '_site' }, htmlTemplateEngine: 'njk', markdownTemplateEngine: 'njk' };
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<link rel="stylesheet" href="/src/assets/tokens.css">
+<style>
+@font-face { font-family: "Carte"; src: url("/src/fonts/familjen-grotesk.woff2"); font-weight: 400 700; }
+@font-face { font-family: "Carte mono"; src: url("/src/fonts/jetbrains-mono.woff2"); }
+body { margin: 0; width: 1200px; height: 630px; box-sizing: border-box; padding: 72px; display: flex; flex-direction: column; justify-content: space-between; background: var(--color-paper); color: var(--color-ink); font-family: "Carte"; }
+h1 { margin: 0; max-width: 15ch; font-size: 92px; font-weight: 600; line-height: 1.02; letter-spacing: -0.028em; }
+p { margin: 0; font-size: 34px; font-weight: 500; }
+pre { margin: 0; font: 26px/1.1 "Carte mono"; color: var(--color-glyph-3); }
+b { font-weight: 400; color: var(--color-accent-deep); } i { font-style: normal; color: var(--color-glyph-2); }
+</style>
+<h1></h1>
+<p>kdvc.sylvain.dev</p>
+<pre><i>:::: ---- ====</i> ++++ **** #### <b>@@@@@@@</b>
+<i>:::: ---- ====</i> ++++ **** #### <b>@@@@@@@</b></pre>
+<script>document.querySelector('h1').textContent = new URLSearchParams(location.search).get('titre');</script>

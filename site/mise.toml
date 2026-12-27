@@ -1,0 +1,14 @@
+[tools]
+node = "26.15.0"
+
+[tasks.dev]
+description = "Serveur de dev avec rechargement"
+run = "npm install && npm start"
+
+[tasks.build]
+description = "Génère le site dans _site/"
+run = "npm install && npm run build"
+
+[tasks.test]
+description = "Construit le site puis joue les tests"
+run = "npm install && npm test"
