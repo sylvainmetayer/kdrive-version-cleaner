@@ -32,4 +32,4 @@ t send-keys 3; attendre 'Top fichiers par'; capturer top
 t send-keys Enter; attendre 'Taille courante'; attendre '[ ]'; capturer versions
 t send-keys Escape; t send-keys 2; attendre 'Sauvegardes/ '; capturer explorateur
 t send-keys c; attendre 'Règle de nettoyage'; t send-keys 5; attendre '◀ 5 ▶'; capturer regle
-t send-keys Enter; attendre 'à supprimer dans'; capturer apercu
+t send-keys Enter; attendre 'à supprimer ('; capturer apercu

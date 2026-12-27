@@ -22,16 +22,19 @@ install -D kdvc-*/kdvc ~/.local/bin/kdvc
 kdvc --version
 ```
 
+Sur ARM (Raspberry Pi, serveur), il faut Debian 13, Ubuntu 24.04 ou plus récent. Sur un système plus ancien, passez par `cargo install`, plus bas.
+
 ### macOS
 
 ```sh
 tar xzf kdvc-*.tar.gz
 xattr -d com.apple.quarantine kdvc-*/kdvc
+sudo mkdir -p /usr/local/bin
 sudo install kdvc-*/kdvc /usr/local/bin/kdvc
 kdvc --version
 ```
 
-La deuxième ligne lève le blocage que macOS applique aux programmes téléchargés avec un navigateur et non signés auprès d'Apple. Si elle répond « No such xattr », il n'y avait rien à lever.
+`xattr` lève le blocage que macOS applique aux programmes téléchargés avec un navigateur et non signés auprès d'Apple. Si elle répond « No such xattr », il n'y avait rien à lever.
 
 ### Windows
 
