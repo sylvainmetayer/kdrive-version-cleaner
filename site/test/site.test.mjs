@@ -8,7 +8,7 @@ import { ansi, libere, typographie } from '../rendu.js';
 const racine = join(import.meta.dirname, '..');
 const lire = (f) => readFileSync(join(racine, f), 'utf8');
 const URL_SITE = 'https://kdvc.sylvain.dev';
-const chemins = ['/', '/liberer-espace-kdrive/', '/supprimer-anciennes-versions-kdrive/', '/installer-kdvc/'];
+const chemins = ['/', '/liberer-espace-kdrive/', '/supprimer-anciennes-versions-kdrive/', '/installer-kdvc/', '/kdrive-ligne-de-commande/'];
 const pages = Object.fromEntries(chemins.map((c) => [c, lire(`_site${c}index.html`)]));
 const un = (html, re) => re.exec(html)?.[1].replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
 const meta = (html, cle) => un(html, new RegExp(`<meta (?:property|name)="${cle}" content="([^"]*)"`));

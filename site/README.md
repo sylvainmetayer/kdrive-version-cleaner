@@ -1,6 +1,6 @@
 # Site de kdvc
 
-Site statique (Eleventy 3), en français, pour https://kdvc.sylvain.dev : un accueil et trois guides, un par intention de recherche.
+Site statique (Eleventy 3), en français, pour https://kdvc.sylvain.dev : un accueil et quatre guides, un par intention de recherche.
 
 - Lancer : `npm install && npm start` (ou `mise run dev`). Tester : `npm test` (construit le site, puis vérifie balises, liens, données structurées et téléchargements).
 - Publier : Cloudflare Pages, racine `site`, commande `npm test`, sortie `_site`. L'accès au dépôt entier est nécessaire : la version affichée et les liens de téléchargement viennent de `../Cargo.toml`.
