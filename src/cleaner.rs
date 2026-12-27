@@ -41,6 +41,8 @@ pub struct Plan {
 pub struct ExecSummary {
     pub deleted: usize,
     pub failed: usize,
+    /// Échecs dont on ignore l'effet : le serveur a pu supprimer la version.
+    pub unknown: usize,
     /// Versions du plan écartées à l'exécution, sans DELETE : la liste relue ne
     /// permettait plus de les supprimer (ou n'a pas pu être relue).
     pub skipped: usize,
@@ -310,15 +312,17 @@ impl Run {
             .delete_version(drive_id, item.file_id, item.version_id)
             .await;
         let mut error = res.as_ref().err().map(|e| format!("{e:#}"));
+        let mut unknown = false;
         // Un 403 peut ne viser qu'un fichier : c'est un échec ordinaire, compté par fichier.
         flags.unauthorized = res.as_ref().err().is_some_and(is_unauthorized);
         // Issue inconnue : on relit la liste des versions, sans jamais rejouer le DELETE.
-        // Annulation demandée : pas de relecture, la version est journalisée en échec.
+        // Annulation demandée : pas de relecture, l'issue reste inconnue au journal.
         if let Err(e) = &res
             && ambiguous(e)
             && self.cancel.load(Ordering::Relaxed)
         {
-            error = Some(format!("{e:#} ; issue inconnue, relecture annulée"));
+            unknown = true;
+            error = Some(format!("issue inconnue, relecture annulée : {e:#}"));
         } else if let Err(e) = &res
             && ambiguous(e)
         {
@@ -332,23 +336,31 @@ impl Run {
                 Ok(false) => (false, "version toujours présente à la relecture".into()),
                 Err(v) => {
                     flags.unauthorized |= is_unauthorized(&v);
+                    unknown = true;
                     (
                         false,
                         format!("issue inconnue, relecture impossible : {v:#}"),
                     )
                 }
             };
-            error = Some(format!("{e:#} ; {verdict}"));
+            // L'issue inconnue d'abord : la colonne du journal coupe la fin.
+            error = Some(if unknown {
+                format!("{verdict} ; {e:#}")
+            } else {
+                format!("{e:#} ; {verdict}")
+            });
             if deleted {
                 res = Ok(());
             }
         }
         // En cas d'échec d'écriture, la ligne d'intention reste au journal, avec
         // une issue inconnue : la requête n'est pas sans trace.
-        if let Err(e) = self
-            .db
-            .log_outcome(row, now(), res.is_ok(), error.as_deref())
-        {
+        if let Err(e) = self.db.log_outcome(
+            row,
+            now(),
+            (!unknown).then_some(res.is_ok()),
+            error.as_deref(),
+        ) {
             self.summary.errors.push(format!("journal : {e:#}"));
             flags.journal_down = true;
         }
@@ -368,6 +380,7 @@ impl Run {
             Some(e) => {
                 self.failed_files.insert(item.file_id);
                 summary.failed += 1;
+                summary.unknown += usize::from(unknown);
                 // L'état réel de la version est inconnu (déjà supprimée lors d'un essai
                 // précédent, modifiée entre-temps…) : on recharge la liste au prochain usage.
                 if let Err(e) = self.db.forget_versions(drive_id, item.file_id) {

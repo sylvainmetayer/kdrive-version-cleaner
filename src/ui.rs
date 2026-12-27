@@ -572,6 +572,7 @@ fn popup(f: &mut Frame, width: u16, height: u16, title: &str, border: Color) -> 
 fn draw_overlay(f: &mut Frame, app: &mut App) {
     let full_w = f.area().width.saturating_sub(6);
     let full_h = f.area().height.saturating_sub(4);
+    let scanned_at = app.drive.as_ref().and_then(|d| d.scanned_at);
     match &mut app.overlay {
         Overlay::None => {}
         Overlay::Help => draw_help(f),
@@ -584,7 +585,9 @@ fn draw_overlay(f: &mut Frame, app: &mut App) {
             total,
             started,
         } => draw_preparing(f, label, *done, *total, *started),
-        Overlay::Preview { plan, state } => draw_preview(f, plan, state, full_w, full_h),
+        Overlay::Preview { plan, state } => {
+            draw_preview(f, plan, scanned_at, state, full_w, full_h)
+        }
         Overlay::Confirm { plan, input } => draw_confirm(f, plan, input),
         Overlay::Executing {
             done,
@@ -839,7 +842,29 @@ fn draw_preparing(f: &mut Frame, label: &str, done: usize, total: usize, started
     f.render_widget(Paragraph::new("Échap pour annuler").dim(), l3);
 }
 
-fn draw_preview(f: &mut Frame, plan: &Plan, state: &mut TableState, full_w: u16, full_h: u16) {
+/// Un chemin trop long est coupé à gauche : le nom du fichier reste lisible.
+fn fit_path(path: &str, width: usize) -> String {
+    if Span::raw(path).width() <= width {
+        return path.to_string();
+    }
+    let mut start = path.len();
+    for (i, _) in path.char_indices().rev() {
+        if Span::raw(&path[i..]).width() + 1 > width {
+            break;
+        }
+        start = i;
+    }
+    format!("…{}", &path[start..])
+}
+
+fn draw_preview(
+    f: &mut Frame,
+    plan: &Plan,
+    scanned_at: Option<i64>,
+    state: &mut TableState,
+    full_w: u16,
+    full_h: u16,
+) {
     let inner = popup(
         f,
         full_w.min(120),
@@ -857,6 +882,11 @@ fn draw_preview(f: &mut Frame, plan: &Plan, state: &mut TableState, full_w: u16,
         Line::from(vec![
             Span::raw("Règle : ").dim(),
             Span::raw(plan.rule.clone()).bold(),
+            // Un fichier déplacé depuis garde ici son ancien chemin.
+            Span::raw(scanned_at.map_or(String::new(), |t| {
+                format!(" — emplacements au scan du {}", fmt_date(t))
+            }))
+            .dim(),
         ]),
         Line::from(vec![
             Span::raw(format!(
@@ -882,9 +912,11 @@ fn draw_preview(f: &mut Frame, plan: &Plan, state: &mut TableState, full_w: u16,
         );
     }
     f.render_widget(Paragraph::new(lines), info);
+    // Largeur de la première colonne : le reste de la ligne, moins deux espaces.
+    let width = table_area.width.saturating_sub(16 + 10 + 2).into();
     let rows = plan.items.iter().map(|i| {
         Row::new(vec![
-            Cell::from(i.path.clone()),
+            Cell::from(fit_path(&i.path, width)),
             Cell::from(fmt_date(i.created_at)),
             Cell::from(fmt_size(i.size)),
         ])
@@ -996,7 +1028,11 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
         );
     }
     if s.failed > 0 {
-        lines.push(Line::from(format!("{} échec(s) :", s.failed)).fg(DANGER));
+        let unknown = match s.unknown {
+            0 => String::new(),
+            n => format!(", dont {n} à l'issue inconnue (peut-être supprimée)"),
+        };
+        lines.push(Line::from(format!("{} échec(s){unknown} :", s.failed)).fg(DANGER));
     }
     for e in s.errors.iter().take(4) {
         lines.push(Line::from(format!("  {e}")).fg(DANGER));
@@ -1013,7 +1049,12 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
         body,
     );
     f.render_widget(
-        Paragraph::new("Détails dans l'onglet Journal. Entrée pour fermer.").dim(),
+        Paragraph::new(if s.skipped > 0 {
+            "Onglet Journal : seulement les suppressions tentées. Entrée pour fermer."
+        } else {
+            "Détails dans l'onglet Journal. Entrée pour fermer."
+        })
+        .dim(),
         footer,
     );
 }
@@ -1021,6 +1062,14 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_paths_keep_the_file_name() {
+        assert_eq!(fit_path("/a/b.txt", 8), "/a/b.txt");
+        assert_eq!(fit_path("/dossier/b.txt", 8), "…r/b.txt");
+        assert_eq!(fit_path("/été/日本.txt", 7), "…本.txt");
+        assert_eq!(fit_path("/a/b.txt", 0), "…");
+    }
 
     #[test]
     fn sizes() {

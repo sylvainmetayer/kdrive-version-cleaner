@@ -511,6 +511,7 @@ async fn failed_verification_keeps_the_failure() {
     assert_eq!((summary.deleted, summary.failed, deletes), (0, 1, 1));
     let note = log[0].error.as_deref().unwrap();
     assert!(!log[0].ok && note.contains("issue inconnue"), "{note}");
+    assert!(log[0].pending && summary.unknown == 1);
     server.verify().await;
 }
 
@@ -715,6 +716,7 @@ async fn last_version_reread_as(body: serde_json::Value) {
     let last = log.iter().find(|e| e.version_id == 31).unwrap();
     let note = last.error.as_deref().unwrap();
     assert!(!last.ok && note.contains("issue inconnue"), "{note}");
+    assert!(last.pending && summary.unknown == 1);
     server.verify().await;
 }
 
@@ -911,6 +913,7 @@ async fn cancel_skips_the_reread_but_logs_the_version() {
     assert_eq!(log.len(), 1);
     let note = log[0].error.as_deref().unwrap();
     assert!(note.contains("relecture annulée"), "{note}");
+    assert!(log[0].pending && summary.unknown == 1);
     server.verify().await;
 }
 

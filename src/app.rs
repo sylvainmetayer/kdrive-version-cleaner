@@ -215,6 +215,9 @@ pub struct SearchForm {
     /// Filtre de la dernière recherche lancée, réutilisé au rafraîchissement
     /// (les champs peuvent être en cours de modification). `None` avant la première recherche.
     pub applied: Option<SearchFilter>,
+    /// Champs à l'ouverture de l'édition, remis par Échap : le formulaire dit
+    /// toujours ce que montrent les résultats, donc ce que « C » nettoierait.
+    pub before: [String; 4],
 }
 
 impl SearchForm {
@@ -297,6 +300,18 @@ fn clamp(state: &mut TableState, len: usize) {
     }
 }
 
+/// Après un rechargement, garde le curseur sur le même fichier, même s'il a changé de rang.
+fn follow(state: &mut TableState, old: &[Entry], new: &[Entry]) {
+    let moved = state
+        .selected()
+        .and_then(|i| old.get(i))
+        .and_then(|e| new.iter().position(|n| n.id == e.id));
+    if moved.is_some() {
+        state.select(moved);
+    }
+    clamp(state, new.len());
+}
+
 fn navigate(state: &mut TableState, len: usize, key: KeyCode) -> bool {
     if len == 0 {
         return matches!(key, KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k'));
@@ -342,6 +357,7 @@ impl App {
                 focus: 0,
                 editing: false,
                 applied: None,
+                before: Default::default(),
             },
             search_results: Vec::new(),
             search_state: TableState::default(),
@@ -411,14 +427,17 @@ impl App {
         if self.cwd.id != ROOT_DIR_ID {
             self.cwd = self.db.entry(id, self.cwd.id)?.unwrap_or_else(root_entry);
         }
-        self.explorer = self.db.children(id, self.cwd.id)?;
-        clamp(&mut self.explorer_state, self.explorer.len());
-        self.top = self.db.top(id, LIST_LIMIT)?;
-        clamp(&mut self.top_state, self.top.len());
+        let explorer = self.db.children(id, self.cwd.id)?;
+        follow(&mut self.explorer_state, &self.explorer, &explorer);
+        self.explorer = explorer;
+        let top = self.db.top(id, LIST_LIMIT)?;
+        follow(&mut self.top_state, &self.top, &top);
+        self.top = top;
         // Relance aussi une recherche restée vide : un scan peut lui donner des résultats.
         if let Some(filter) = &self.search.applied {
-            self.search_results = self.db.search(id, filter, LIST_LIMIT)?;
-            clamp(&mut self.search_state, self.search_results.len());
+            let results = self.db.search(id, filter, LIST_LIMIT)?;
+            follow(&mut self.search_state, &self.search_results, &results);
+            self.search_results = results;
         }
         self.log = self.db.log(id)?;
         clamp(&mut self.log_state, self.log.len());
@@ -682,7 +701,10 @@ impl App {
                             self.open_versions(e);
                         }
                     }
-                    KeyCode::Char('/') if self.tab == Tab::Search => self.search.editing = true,
+                    KeyCode::Char('/') if self.tab == Tab::Search => {
+                        self.search.before = self.search.fields.clone();
+                        self.search.editing = true;
+                    }
                     _ => {}
                 }
             }
@@ -704,7 +726,10 @@ impl App {
     fn on_search_edit_key(&mut self, key: KeyEvent) -> Result<()> {
         let f = &mut self.search;
         match key.code {
-            KeyCode::Esc => f.editing = false,
+            KeyCode::Esc => {
+                f.fields = f.before.clone();
+                f.editing = false;
+            }
             KeyCode::Tab | KeyCode::Down => f.focus = (f.focus + 1) % 4,
             KeyCode::BackTab | KeyCode::Up => f.focus = (f.focus + 3) % 4,
             KeyCode::Backspace => {
