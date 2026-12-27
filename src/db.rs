@@ -740,10 +740,19 @@ impl Db {
     }
 
     /// Inscrit l'issue d'une suppression sur sa ligne d'intention.
-    pub fn log_outcome(&self, row: i64, ts: i64, ok: bool, error: Option<&str>) -> Result<()> {
+    /// `ok` à `None` : issue inconnue. La ligne reste affichée ainsi, sans être
+    /// signalée au démarrage (`pending = 2`, comme après `close_pending`).
+    pub fn log_outcome(
+        &self,
+        row: i64,
+        ts: i64,
+        ok: Option<bool>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let pending = if ok.is_none() { 2 } else { 0 };
         let n = self.conn.execute(
-            "UPDATE journal.deletions SET ts = ?2, ok = ?3, error = ?4, pending = 0 WHERE rowid = ?1",
-            params![row, ts, ok, error],
+            "UPDATE journal.deletions SET ts = ?2, ok = ?3, error = ?4, pending = ?5 WHERE rowid = ?1",
+            params![row, ts, ok.unwrap_or(false), error, pending],
         )?;
         anyhow::ensure!(n == 1, "ligne {row} absente du journal");
         Ok(())
@@ -1444,12 +1453,12 @@ mod tests {
         assert!(log.iter().all(|e| e.pending && !e.ok));
         assert_eq!(log[0].error.as_deref(), Some(PENDING_NOTE));
 
-        db.log_outcome(a, 9, true, None).unwrap();
+        db.log_outcome(a, 9, Some(true), None).unwrap();
         let log = db.log(7).unwrap();
         let done = log.iter().find(|e| e.version_id == 1).unwrap();
         assert_eq!((done.ts, done.ok, done.pending), (9, true, false));
         assert_eq!(done.error, None);
-        assert!(db.log_outcome(999, 9, true, None).is_err());
+        assert!(db.log_outcome(999, 9, Some(true), None).is_err());
 
         // La ligne restée en attente est signalée une fois, et reste « inconnue ».
         db.save_versions(7, 20, &[ver(2, 100)], 5).unwrap();
@@ -1462,7 +1471,8 @@ mod tests {
         assert!(db.cached_versions(7, 20, 0).unwrap().is_none());
         assert_eq!(db.entry(7, 20).unwrap().unwrap().scan(), None);
         // L'issue peut encore arriver (autre instance en cours) : elle l'emporte.
-        db.log_outcome(b, 10, false, Some("HTTP 500")).unwrap();
+        db.log_outcome(b, 10, Some(false), Some("HTTP 500"))
+            .unwrap();
         assert!(db.log(7).unwrap().iter().all(|e| !e.pending));
     }
 

@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use common::*;
 use kdvc::api::Drive;
 use kdvc::app::{App, Overlay, Tab};
+use kdvc::cleaner::{Plan, PlannedDeletion};
 use kdvc::events::AppEvent;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -440,4 +441,66 @@ async fn interrupted_deletion_is_reported_at_startup() {
     h.app.status.clear();
     h.app.select_drive(DRIVE, false).unwrap();
     assert!(!h.app.status.contains("interrompue"), "{}", h.app.status);
+}
+
+#[tokio::test]
+async fn cancelled_search_edit_restores_the_applied_fields() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.key(KeyCode::Char('4'));
+    h.key(KeyCode::Char('/'));
+    h.type_str("bud");
+    h.key(KeyCode::Enter);
+    h.key(KeyCode::Char('/'));
+    h.type_str("zzz");
+    h.key(KeyCode::Esc);
+    // Le formulaire redit la recherche dont « C » nettoierait les résultats.
+    assert_eq!(h.app.search.fields[0], "bud");
+}
+
+#[tokio::test]
+async fn cursor_follows_its_file_when_the_list_is_resorted() {
+    let server = MockServer::start().await;
+    let now = kdvc::now();
+    let version = |id: i64| serde_json::json!({"id": id, "size": 9000, "created_at": now - 1000 + id, "keep_forever": false});
+    mock_versions(&server, 30, (6..10).map(version).collect()).await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.key(KeyCode::Char('3'));
+    h.key(KeyCode::Down);
+    let before = h.app.top_state.selected().unwrap();
+    let id = h.app.top[before].id;
+    assert_eq!(id, 30);
+    // Ses versions, plus lourdes que prévu, le font remonter dans le top.
+    h.key(KeyCode::Enter);
+    h.pump(|e| matches!(e, AppEvent::Versions { .. })).await;
+    let after = h.app.top_state.selected().unwrap();
+    assert_ne!(after, before);
+    assert_eq!(h.app.top[after].id, id);
+}
+
+#[tokio::test]
+async fn preview_keeps_the_file_name_on_a_narrow_terminal() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let item = PlannedDeletion {
+        file_id: 20,
+        path: "/Common documents/Comptabilite/Exercice 2025/budget-definitif.xlsx".into(),
+        version_id: 2,
+        created_at: 1,
+        size: 1000,
+        listed_at: kdvc::now(),
+    };
+    h.app.overlay = Overlay::Preview {
+        plan: Plan {
+            items: vec![item],
+            ..Default::default()
+        },
+        state: Default::default(),
+    };
+    let screen = h.screen();
+    assert!(screen.contains("budget-definitif.xlsx"), "{screen}");
 }
