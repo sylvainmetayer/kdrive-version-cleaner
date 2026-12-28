@@ -13,7 +13,7 @@ export default function config(eleventyConfig) {
 
   // Vraie sortie de kdvc, en texte : nette à toute taille, sans image à charger.
   eleventyConfig.addShortcode('ecran', (nom, description, legende) =>
-    `<figure class="ecran"><div class="ecran__vue graphite cut" data-kind="product" role="region" tabindex="0" aria-label="Capture de kdvc, à faire défiler"><pre class="tui" role="img" aria-label="${description.replace(/"/g, '&quot;')}">${ansi(capture(nom))}</pre></div>${legende ? `<figcaption>${legende}</figcaption>` : ''}</figure>`);
+    `<figure class="ecran"><div class="ecran__vue graphite cut" data-kind="product" role="region" tabindex="0" aria-label="Capture de kdvc (${nom}), à faire défiler"><pre class="tui" role="img" aria-label="${description.replace(/"/g, '&quot;')}">${ansi(capture(nom))}</pre></div>${legende ? `<figcaption>${legende}</figcaption>` : ''}</figure>`);
   eleventyConfig.addShortcode('champ', () => {
     const top = fichiersDuTop(capture('top'));
     return champ(['machine-virtuelle.qcow2', 'couverture.psd', 'notes-serveur.tar.zst'].map((nom) => top.find((f) => f.nom === nom)), 5);
@@ -28,7 +28,8 @@ export default function config(eleventyConfig) {
   eleventyConfig.addFilter('dateIso', (d) => d.toISOString().slice(0, 10));
   eleventyConfig.addFilter('json', (v) => JSON.stringify(v).replace(/</g, '\\u003c'));
   eleventyConfig.addTransform('typographie', function (contenu) {
-    return this.page.outputPath?.endsWith('.html') ? typographie(contenu) : contenu;
+    // Un bloc de commandes plus large que la page défile aussi au clavier.
+    return this.page.outputPath?.endsWith('.html') ? typographie(contenu).replaceAll('<pre><code', '<pre tabindex="0"><code') : contenu;
   });
   return { dir: { input: 'src', output: '_site' }, htmlTemplateEngine: 'njk', markdownTemplateEngine: 'njk' };
 }
