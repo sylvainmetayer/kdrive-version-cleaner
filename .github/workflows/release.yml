@@ -56,9 +56,7 @@ jobs:
         with:
           toolchain: "stable"
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.target }}
+      # Pas de cache de build : le binaire publié ne reprend rien d'un autre job.
       - name: Outils musl
         if: matrix.musl
         run: sudo apt-get update && sudo apt-get install -y musl-tools

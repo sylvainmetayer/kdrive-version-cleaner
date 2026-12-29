@@ -35,7 +35,7 @@ Pour voir les versions de tous vos fichiers, passez par **Gestion du kDrive**, p
 | Tout sauf la version courante | Fichiers sauvegardés ailleurs, quand la place presse. |
 | Sélection à la main | Un fichier précis, dont vous voulez garder certaines dates. |
 
-La règle par nombre inclut la version courante : « garder les 5 dernières » laisse le fichier actuel et quatre anciennes versions. Pour la règle par âge, choisissez une durée plus courte que celle de votre offre. Sur kDrive Solo, où les versions vivent 60 jours au plus, « plus de 90 jours » ne trouve rien.
+La règle par nombre inclut la version courante : « garder les 5 dernières » laisse le fichier actuel et quatre anciennes versions. La règle par âge regarde la date de création de la version, pas celle de son remplacement : si un fichier inchangé depuis deux ans a été écrasé hier par erreur, sa bonne version a deux ans et serait supprimée. Choisissez une durée plus courte que celle de votre offre. Sur kDrive Solo, où les versions vivent 60 jours au plus, « plus de 90 jours » ne trouve rien.
 
 ## Ce que kdvc ne supprime jamais
 

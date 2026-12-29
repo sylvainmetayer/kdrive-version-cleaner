@@ -18,6 +18,8 @@ use crate::rules::{self, Rule};
 
 /// Au-delà, on suggère un rescan.
 const STALE_AFTER_SECS: i64 = 7 * 86_400;
+/// Au-delà, un lot n'est plus nettoyé sans rescan : un fichier déplacé depuis y figure encore.
+const GROUP_MAX_AGE_SECS: i64 = 86_400;
 const LIST_LIMIT: i64 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -982,6 +984,9 @@ impl App {
         let Some(entry) = self.selected_entry() else {
             return Ok(());
         };
+        if entry.is_dir && self.old_scan_blocks_group() {
+            return Ok(());
+        }
         let targets = self.targets_for(&entry)?;
         self.open_rule_picker(entry.path.clone(), targets);
         Ok(())
@@ -1012,6 +1017,9 @@ impl App {
             ),
             _ => return Ok(()),
         };
+        if self.old_scan_blocks_group() {
+            return Ok(());
+        }
         self.open_rule_picker(label, targets);
         Ok(())
     }
@@ -1033,6 +1041,23 @@ impl App {
             self.status = "Attendez la fin du scan avant de nettoyer.".into();
         }
         self.scan.is_some()
+    }
+
+    /// Un lot (dossier, top, recherche) vient du dernier scan : trop vieux, il viserait
+    /// des fichiers sortis du dossier depuis, et leur historique serait supprimé.
+    fn old_scan_blocks_group(&mut self) -> bool {
+        // Pendant un scan, open_rule_picker refuse déjà, avec son propre message.
+        if self.scan.is_some() {
+            return false;
+        }
+        let scanned_at = self.drive.as_ref().and_then(|d| d.scanned_at);
+        let old = scanned_at.is_none_or(|t| now() - t > GROUP_MAX_AGE_SECS);
+        if old {
+            self.status = "Scan de plus de 24 h : appuyez sur r pour rescanner avant de \
+                           nettoyer plusieurs fichiers."
+                .into();
+        }
+        old
     }
 
     fn open_rule_picker(&mut self, label: String, targets: Vec<Entry>) {
