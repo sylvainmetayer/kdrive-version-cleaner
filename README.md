@@ -60,7 +60,7 @@ tar xzf kdvc-*.tar.gz && install kdvc-*/kdvc ~/.local/bin/
 Il faut Rust ≥ 1.89 :
 
 ```sh
-cargo install --locked --git https://github.com/sylvainmetayer/kdrive-version-cleaner
+cargo install --locked --git https://github.com/sylvainmetayer/kdrive-version-cleaner --tag v0.2.0
 ```
 
 ## Token API
@@ -68,10 +68,12 @@ cargo install --locked --git https://github.com/sylvainmetayer/kdrive-version-cl
 1. Créez un token sur https://manager.infomaniak.com/v3/ng/profile/user/token/list, avec le scope **drive**. Ajoutez le scope **accounts** si vous voulez que kdvc trouve vos comptes tout seul.
 2. Mettez-le à disposition de l'outil, au choix :
    - dans la variable d'environnement : `export KDRIVE_TOKEN=...`
-   - dans un fichier :
+   - dans un fichier que vous seul pouvez lire (collez le token, `Entrée`, puis `Ctrl`+`D`) :
      ```sh
-     mkdir -p ~/.config/kdvc && echo "$TOKEN" > ~/.config/kdvc/token && chmod 600 ~/.config/kdvc/token
+     mkdir -p ~/.config/kdvc
+     (umask 077; cat > ~/.config/kdvc/token)
      ```
+     Sous macOS, ce fichier est `~/Library/Application Support/kdvc/token`.
 3. Sans le scope `accounts`, il faut indiquer le compte Infomaniak dont les drives seront listés. Son identifiant est le nombre qui apparaît dans l'URL du manager, `manager.infomaniak.com/v3/<id>/…`. Passez-le avec `--account <id>`, ou exportez `KDVC_ACCOUNT_ID=<id>`. Pour plusieurs comptes, séparez les identifiants par des virgules.
 
 ## Utilisation
@@ -91,10 +93,10 @@ kdvc --account 123456   # token sans scope « accounts »
 | 5 Journal | Historique des suppressions (`e` pour l'exporter en CSV) |
 
 Pour nettoyer :
-1. Appuyez sur `c` pour l'élément sélectionné (fichier ou dossier), ou sur `C` pour tout le dossier, tout le top ou tous les résultats de recherche.
+1. Appuyez sur `c` pour l'élément sélectionné (fichier ou dossier), ou sur `C` pour tout le dossier, tout le top ou tous les résultats de recherche. Pour un dossier ou un lot, le scan doit dater de moins de 24 heures : un fichier déplacé depuis y figurerait encore.
 2. Choisissez une règle :
    - garder les N dernières versions ;
-   - supprimer les versions de plus de X jours ;
+   - supprimer les versions créées il y a plus de X jours. C'est l'âge de la version qui compte, pas la date de son remplacement : si un fichier inchangé depuis deux ans est écrasé par erreur hier, sa bonne version a deux ans et serait supprimée ;
    - tout supprimer sauf la version courante.
 
    Pour une sélection manuelle, ouvrez les versions d'un fichier (`Entrée`), cochez-les avec `Espace`, puis appuyez sur `c`.
@@ -136,7 +138,7 @@ Pour publier une release : passer `version` à X.Y.Z dans `Cargo.toml`, commiter
 
 Secrets à configurer : `CODECOV_TOKEN` et `SONAR_TOKEN`. Sans eux, les étapes correspondantes sont simplement ignorées.
 
-Les dépendances (Cargo et actions GitHub) sont mises à jour par [Renovate](renovate.json), chaque lundi. Les mises à jour mineures sont groupées et les actions sont épinglées par digest. Les digests et les pins sont fusionnés automatiquement une fois la CI verte. La maintenance du lockfile, qui fait monter toutes les dépendances dans leurs plages, et les mises à jour mineures et majeures restent manuelles.
+Les dépendances (Cargo et actions GitHub) sont mises à jour par [Renovate](renovate.json), chaque lundi. Les actions sont épinglées par digest. Les correctives, les digests, les pins, les mineures des versions 1.0 et suivantes et la maintenance du lockfile sont fusionnés automatiquement une fois la CI verte. Les mineures 0.x et les majeures restent manuelles.
 
 Les consignes pour les agents de code sont dans [AGENTS.md](AGENTS.md).
 

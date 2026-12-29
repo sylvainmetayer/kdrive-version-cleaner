@@ -9,7 +9,7 @@
 │[1m[38;5;4m  Photos/                [0m[38;5;6m│[2m[39m3 fichier(s) versionné(s), 113,3 Go d'anciennes versions[0m              [38;5;6m│[1m[38;5;4m,4 Go    2026-12-24 14:15[0m│
 │                         [38;5;6m│[39m                                                                      [38;5;6m│[39m                         │
 │                         [38;5;6m│[39m▶ [1m[48;5;8mGarder les ◀ 5 ▶ dernières versions (courante comprise)[0m             [38;5;6m│[39m                         │
-│                         [38;5;6m│[39mSupprimer les versions de plus de ◀ 90 ▶ jours                        [38;5;6m│[39m                         │
+│                         [38;5;6m│[39mSupprimer les versions créées il y a plus de ◀ 90 ▶ jours             [38;5;6m│[39m                         │
 │                         [38;5;6m│[39mSupprimer tout sauf la version courante                               [38;5;6m│[39m                         │
 │                         [38;5;6m│[39m                                                                      [38;5;6m│[39m                         │
 │                         [38;5;6m│[2m[39m↑↓ choisir · ←→ ou chiffres : paramètre · Entrée : aperçu (rien n'est[0m [38;5;6m│[39m                         │

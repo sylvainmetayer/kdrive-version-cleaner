@@ -21,6 +21,9 @@ pub fn db_paths() -> Result<DbPaths> {
     let dirs = dirs()?;
     for dir in [dirs.cache_dir(), dirs.data_dir()] {
         std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+        // Les deux bases listent tous les fichiers du drive. Au mieux : un refus n'empêche rien.
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     }
     Ok(DbPaths {
         cache: dirs.cache_dir().join("cache.db"),

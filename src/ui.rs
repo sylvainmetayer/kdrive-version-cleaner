@@ -793,7 +793,10 @@ fn draw_rule_picker(f: &mut Frame, p: &RulePicker) {
                 "Garder les ◀ {} ▶ dernières versions (courante comprise)",
                 p.keep_n
             ),
-            1 => format!("Supprimer les versions de plus de ◀ {} ▶ jours", p.days),
+            1 => format!(
+                "Supprimer les versions créées il y a plus de ◀ {} ▶ jours",
+                p.days
+            ),
             _ => "Supprimer tout sauf la version courante".into(),
         };
         let selected = i == p.selected;

@@ -233,6 +233,27 @@ async fn manual_deletion_full_flow() {
 }
 
 #[tokio::test]
+async fn old_scan_blocks_group_cleanup() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.app.drive.as_mut().unwrap().scanned_at = Some(kdvc::now() - 2 * 86_400);
+
+    // Un dossier, puis tout le contenu : refusés, le scan ne dit plus ce qu'ils contiennent.
+    h.key(KeyCode::Char('2'));
+    for key in ['c', 'C'] {
+        h.app.status.clear();
+        h.key(KeyCode::Char(key));
+        assert!(matches!(h.app.overlay, Overlay::None), "{key}");
+        assert!(h.app.status.contains("rescanner"), "{key}");
+    }
+    // Un fichier choisi seul reste permis : l'aperçu relit ses versions dans kDrive.
+    h.key(KeyCode::Enter);
+    h.key(KeyCode::Char('c'));
+    assert!(matches!(h.app.overlay, Overlay::RulePicker(_)));
+}
+
+#[tokio::test]
 async fn rule_picker_and_search() {
     let server = MockServer::start().await;
     mock_versions(&server, 20, budget_versions()).await;
