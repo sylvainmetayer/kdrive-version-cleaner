@@ -272,6 +272,8 @@ pub struct App {
     pub status: String,
     /// Avertissement affiché pendant un scan, à redire à la fin de celui-ci.
     notice: Option<String>,
+    /// Le nettoyage en cours vise un lot, et non un fichier choisi seul.
+    group: bool,
     pub cancel: Option<Cancel>,
     /// `--rescan` demandé alors que le drive sera choisi dans le sélecteur.
     pub rescan_on_select: bool,
@@ -376,6 +378,7 @@ impl App {
             overlay: Overlay::None,
             status: String::new(),
             notice: None,
+            group: false,
             cancel: None,
             rescan_on_select: false,
             quit_after_exec: false,
@@ -425,7 +428,10 @@ impl App {
             );
             // Le statut de fin de scan l'effacerait, et il n'est annoncé qu'une fois.
             if self.scan.is_some() {
-                self.notice = Some(self.status.clone());
+                // Court : il précède le résultat du scan sur une seule ligne.
+                self.notice = Some(format!(
+                    "{interrupted} suppression(s) interrompue(s), voir le Journal (5) ·"
+                ));
             }
         }
         Ok(())
@@ -861,6 +867,7 @@ impl App {
                     self.open_rule_picker(entry.path.clone(), vec![entry]);
                 } else {
                     let rule = Rule::Manual(view.marked.clone());
+                    self.group = false;
                     self.start_prepare(entry.path.clone(), vec![entry], rule);
                 }
             }
@@ -1060,6 +1067,7 @@ impl App {
         targets.retain(|e| !e.kept);
         let kept = total - targets.len();
         self.open_rule_picker(label, targets);
+        self.group = true;
         // Pendant un scan, open_rule_picker a refusé et dit pourquoi.
         if kept > 0 && self.scan.is_none() {
             self.status = format!(
@@ -1116,6 +1124,7 @@ impl App {
             self.status = "Aucune ancienne version dans la sélection.".into();
             return;
         }
+        self.group = false;
         self.overlay = Overlay::RulePicker(RulePicker {
             label,
             targets,
@@ -1158,7 +1167,7 @@ impl App {
             return;
         };
         // L'aperçu a pu rester ouvert toute la nuit : l'âge du scan compte aussi ici.
-        if plan.files_checked > 1 && self.old_scan_blocks_group() {
+        if self.group && self.old_scan_blocks_group() {
             self.overlay = Overlay::None;
             return;
         }

@@ -189,7 +189,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             spinner(),
             fmt_count(scan.files as i64),
             fmt_duration(elapsed),
-            scan.current
+            safe(&scan.current)
         );
         f.render_widget(
             Gauge::default()
@@ -199,7 +199,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             line1,
         );
     } else {
-        f.render_widget(Paragraph::new(app.status.as_str()).fg(Color::Yellow), line1);
+        f.render_widget(Paragraph::new(safe(&app.status)).fg(Color::Yellow), line1);
     }
 
     let hints = match app.tab {
@@ -223,7 +223,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     };
     // Pendant un scan, la jauge prend la première ligne : un message passe avant les touches.
     if app.scan.is_some() && !app.status.is_empty() {
-        f.render_widget(Paragraph::new(app.status.as_str()).fg(Color::Yellow), line2);
+        f.render_widget(Paragraph::new(safe(&app.status)).fg(Color::Yellow), line2);
         return;
     }
     f.render_widget(
@@ -254,7 +254,11 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
         s.files_size + s.versions_size
     };
 
-    let warning = app.drive.as_ref().and_then(|d| d.scan_warning.clone());
+    let warning = app
+        .drive
+        .as_ref()
+        .and_then(|d| d.scan_warning.as_deref())
+        .map(safe);
     let [text_area, _, g1, _, g2, _, g3, _, warn_area] = Layout::vertical([
         Constraint::Length(9),
         Constraint::Length(1),
@@ -1081,7 +1085,7 @@ fn draw_summary(f: &mut Frame, s: &ExecSummary) {
         lines.push(Line::from(format!("{} échec(s){unknown} :", s.failed)).fg(DANGER));
     }
     for e in s.errors.iter().take(4) {
-        lines.push(Line::from(format!("  {e}")).fg(DANGER));
+        lines.push(Line::from(format!("  {}", safe(e))).fg(DANGER));
     }
     // Consigne sur sa propre ligne : des erreurs longues ne la font pas sortir du cadre.
     let [body, _, footer] = Layout::vertical([

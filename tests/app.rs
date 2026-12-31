@@ -678,18 +678,35 @@ async fn long_preview_draws_the_visible_rows_wherever_the_cursor_is() {
     assert!(s.contains("/D/f0000") && s.contains("/D/f0020"), "{s}");
 }
 
-#[tokio::test]
-async fn preview_left_open_past_a_day_is_not_executed() {
+/// `key` ouvre le nettoyage depuis l'explorateur ; l'aperçu reste ouvert deux jours.
+async fn confirm_two_days_later(keys: &[KeyCode]) -> Harness {
     let server = MockServer::start().await;
+    mock_versions(&server, 20, budget_versions()).await;
     let mut h = Harness::new(&server, 1);
     h.app.select_drive(DRIVE, false).unwrap();
-    h.app.overlay = preview_of(vec![planned("/a".into()), planned("/b".into())]);
+    h.key(KeyCode::Char('2'));
+    for k in keys {
+        h.key(*k);
+    }
+    h.key(KeyCode::Enter);
+    h.pump(|e| matches!(e, AppEvent::PrepareDone(_))).await;
+    assert!(matches!(&h.app.overlay, Overlay::Preview { plan, .. } if plan.files_checked == 1));
     h.app.drive.as_mut().unwrap().scanned_at = Some(kdvc::now() - 2 * 86_400);
     h.key(KeyCode::Enter);
     h.type_str("oui");
     h.key(KeyCode::Enter);
+    h
+}
+
+#[tokio::test]
+async fn preview_left_open_past_a_day_is_not_executed() {
+    // Un dossier, même à un seul fichier versionné, est un lot.
+    let h = confirm_two_days_later(&[KeyCode::Char('c')]).await;
     assert!(matches!(h.app.overlay, Overlay::None));
     assert!(h.app.status.contains("rescanner"), "{}", h.app.status);
+    // Le même fichier choisi seul reste permis.
+    let h = confirm_two_days_later(&[KeyCode::Enter, KeyCode::Char('c')]).await;
+    assert!(matches!(h.app.overlay, Overlay::Executing { .. }));
 }
 
 #[tokio::test]
