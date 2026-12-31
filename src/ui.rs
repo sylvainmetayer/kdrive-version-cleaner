@@ -221,6 +221,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     } else {
         ""
     };
+    // Pendant un scan, la jauge prend la première ligne : un message passe avant les touches.
+    if app.scan.is_some() && !app.status.is_empty() {
+        f.render_widget(Paragraph::new(app.status.as_str()).fg(Color::Yellow), line2);
+        return;
+    }
     f.render_widget(
         Paragraph::new(format!(
             "{hints} · r rescanner{drive_hint} · ? aide · q quitter"
@@ -363,7 +368,7 @@ fn draw_stats(f: &mut Frame, app: &App, area: Rect) {
 fn draw_explorer(f: &mut Frame, app: &mut App, area: Rect) {
     let title = format!(
         "{}  —  versions : {} dans {} fichier(s)",
-        app.cwd.path,
+        safe(&app.cwd.path),
         fmt_size(app.explorer.iter().map(|e| e.versions_size).sum::<i64>()),
         fmt_count(app.explorer.iter().map(|e| e.versioned_files).sum())
     );
@@ -388,11 +393,11 @@ fn draw_entries(
     let max = entries.iter().map(|e| e.versions_size).max().unwrap_or(0);
     let rows = entries.iter().map(|e| {
         let name = if show_path {
-            e.path.clone()
+            safe(&e.path)
         } else if e.is_dir {
-            format!("{}/", e.name)
+            format!("{}/", safe(&e.name))
         } else {
-            e.name.clone()
+            safe(&e.name)
         };
         let versions = if e.is_dir {
             format!("{} fich.", fmt_count(e.versioned_files))
@@ -485,7 +490,11 @@ fn draw_search(f: &mut Frame, app: &mut App, area: Rect) {
         "Recherche  —  / pour modifier"
     };
     f.render_widget(Paragraph::new(Line::from(spans)).block(block(title)), form);
-    let title = format!("Résultats ({})", app.search_results.len());
+    let title = if app.search_results.len() as i64 >= crate::app::LIST_LIMIT {
+        format!("Résultats ({} premiers)", app.search_results.len())
+    } else {
+        format!("Résultats ({})", app.search_results.len())
+    };
     draw_entries(
         f,
         results,
@@ -514,7 +523,11 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
         fmt_count(ok as i64),
         fmt_size(freed)
     );
-    let rows = app.log.iter().map(|e| {
+    let shown = near(&app.log_state, area.height);
+    let rows = app.log.iter().enumerate().map(|(i, e)| {
+        if !shown(i) {
+            return Row::default();
+        }
         Row::new(vec![
             Cell::from(fmt_date(e.ts)),
             Cell::from(log_status(e).0).fg(match (e.ok, e.pending) {
@@ -522,7 +535,7 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
                 (false, true) => Color::Yellow,
                 (false, false) => DANGER,
             }),
-            Cell::from(e.path.clone()),
+            Cell::from(safe(&e.path)),
             Cell::from(fmt_date(e.version_created_at)),
             Cell::from(fmt_size(e.size)),
             Cell::from(e.error.clone().unwrap_or_default()).fg(DANGER),
@@ -673,7 +686,7 @@ fn draw_drive_picker(f: &mut Frame, drives: &[Drive], state: &mut TableState) {
 }
 
 fn draw_versions(f: &mut Frame, view: &mut VersionsView, full_w: u16, full_h: u16) {
-    let title = format!("Versions — {}", view.entry.path);
+    let title = format!("Versions — {}", safe(&view.entry.path));
     let inner = popup(f, full_w.min(100), full_h.min(30), &title, ACCENT);
     let [info, table_area, help] = Layout::vertical([
         Constraint::Length(1),
@@ -777,7 +790,7 @@ fn draw_rule_picker(f: &mut Frame, p: &RulePicker) {
     let mut lines = vec![
         Line::from(vec![
             Span::raw("Cible : ").dim(),
-            Span::raw(p.label.clone()).bold(),
+            Span::raw(safe(&p.label)).bold(),
         ]),
         Line::from(format!(
             "{} fichier(s) versionné(s), {} d'anciennes versions",
@@ -816,7 +829,7 @@ fn draw_rule_picker(f: &mut Frame, p: &RulePicker) {
 fn draw_preparing(f: &mut Frame, label: &str, done: usize, total: usize, started: Instant) {
     let inner = popup(f, 70, 7, "Préparation de l'aperçu", ACCENT);
     let [l1, l2, _, l3] = Layout::vertical([Constraint::Length(1); 4]).areas(inner);
-    f.render_widget(Paragraph::new(format!("Cible : {label}")), l1);
+    f.render_widget(Paragraph::new(format!("Cible : {}", safe(label))), l1);
     let ratio = if total == 0 {
         0.0
     } else {
@@ -843,6 +856,30 @@ fn draw_preparing(f: &mut Frame, label: &str, done: usize, total: usize, started
         l2,
     );
     f.render_widget(Paragraph::new("Échap pour annuler").dim(), l3);
+}
+
+/// Un nom venu de kDrive peut contenir un saut de ligne ou un caractère qui inverse le
+/// sens du texte : affiché tel quel, il se ferait passer pour un autre fichier.
+fn safe(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                '\u{fffd}'
+            }
+            '\u{2028}' | '\u{2029}' => '\u{fffd}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
+/// Rangées à construire : celles que l'écran peut montrer. Le tableau garde sa longueur,
+/// les autres restent vides (un plan ou un journal peut compter 100 000 lignes).
+fn near(state: &TableState, height: u16) -> impl Fn(usize) -> bool + use<> {
+    let (offset, selected, height) = (state.offset(), state.selected(), height as usize);
+    move |i| {
+        (offset..=offset + height).contains(&i) || selected.is_some_and(|s| i.abs_diff(s) <= height)
+    }
 }
 
 /// Un chemin trop long est coupé à gauche : le nom du fichier reste lisible.
@@ -904,7 +941,7 @@ fn draw_preview(
             Line::from(format!(
                 "{} ignoré(s) : {}",
                 plan.errors.len(),
-                plan.errors[0]
+                safe(&plan.errors[0])
             ))
             .fg(DANGER),
         );
@@ -912,9 +949,13 @@ fn draw_preview(
     f.render_widget(Paragraph::new(lines), info);
     // Largeur de la première colonne : le reste de la ligne, moins deux espaces.
     let width = table_area.width.saturating_sub(16 + 10 + 2).into();
-    let rows = plan.items.iter().map(|i| {
+    let shown = near(state, table_area.height);
+    let rows = plan.items.iter().enumerate().map(|(n, i)| {
+        if !shown(n) {
+            return Row::default();
+        }
         Row::new(vec![
-            Cell::from(fit_path(&i.path, width)),
+            Cell::from(fit_path(&safe(&i.path), width)),
             Cell::from(fmt_date(i.created_at)),
             Cell::from(fmt_size(i.size)),
         ])

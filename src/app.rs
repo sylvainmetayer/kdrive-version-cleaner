@@ -20,7 +20,7 @@ use crate::rules::{self, Rule};
 const STALE_AFTER_SECS: i64 = 7 * 86_400;
 /// Au-delà, un lot n'est plus nettoyé sans rescan : un fichier déplacé depuis y figure encore.
 const GROUP_MAX_AGE_SECS: i64 = 86_400;
-const LIST_LIMIT: i64 = 500;
+pub(crate) const LIST_LIMIT: i64 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -225,19 +225,23 @@ pub struct SearchForm {
 impl SearchForm {
     pub const LABELS: [&str; 4] = ["Nom", "Extension", "Taille min. (Mo)", "Anc. versions min."];
 
-    fn filter(&self) -> SearchFilter {
-        SearchFilter {
+    /// `None` si un nombre est illisible : le remplacer par 0 élargirait la recherche,
+    /// donc ce que « C » nettoierait. Un champ vide garde sa valeur par défaut.
+    fn filter(&self) -> Option<SearchFilter> {
+        let min_size: f64 = match self.fields[2].trim() {
+            "" => 0.0,
+            s => s.replace(',', ".").parse().ok()?,
+        };
+        let min_versions = match self.fields[3].trim() {
+            "" => 1,
+            s => s.parse().ok()?,
+        };
+        Some(SearchFilter {
             text: self.fields[0].clone(),
             extension: self.fields[1].clone(),
-            min_size: (self.fields[2]
-                .trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .unwrap_or(0.0)
-                * 1024.0
-                * 1024.0) as i64,
-            min_versions: self.fields[3].trim().parse().unwrap_or(1),
-        }
+            min_size: (min_size * 1024.0 * 1024.0) as i64,
+            min_versions,
+        })
     }
 }
 
@@ -266,6 +270,8 @@ pub struct App {
     pub scan: Option<ScanState>,
     pub overlay: Overlay,
     pub status: String,
+    /// Avertissement affiché pendant un scan, à redire à la fin de celui-ci.
+    notice: Option<String>,
     pub cancel: Option<Cancel>,
     /// `--rescan` demandé alors que le drive sera choisi dans le sélecteur.
     pub rescan_on_select: bool,
@@ -289,6 +295,7 @@ fn root_entry() -> Entry {
         last_modified_at: 0,
         scan_versions: None,
         scan_versions_size: None,
+        kept: false,
     }
 }
 
@@ -368,6 +375,7 @@ impl App {
             scan: None,
             overlay: Overlay::None,
             status: String::new(),
+            notice: None,
             cancel: None,
             rescan_on_select: false,
             quit_after_exec: false,
@@ -415,6 +423,10 @@ impl App {
                 "Attention : {interrupted} suppression(s) interrompue(s) lors d'une session \
                  précédente, issue inconnue. Voir l'onglet Journal (5)."
             );
+            // Le statut de fin de scan l'effacerait, et il n'est annoncé qu'une fois.
+            if self.scan.is_some() {
+                self.notice = Some(self.status.clone());
+            }
         }
         Ok(())
     }
@@ -521,6 +533,9 @@ impl App {
                         };
                     }
                     Err(e) => self.status = format!("Échec du scan : {e}"),
+                }
+                if let Some(notice) = self.notice.take() {
+                    self.status = format!("{notice} {}", self.status);
                 }
             }
             AppEvent::Versions { file_id, result } => {
@@ -744,9 +759,14 @@ impl App {
                 }
             }
             KeyCode::Enter => {
+                let Some(filter) = f.filter() else {
+                    self.status =
+                        "Nombre illisible dans la taille ou le nombre de versions : recherche non lancée."
+                            .into();
+                    return Ok(());
+                };
                 f.editing = false;
                 if let Some(id) = self.drive_id() {
-                    let filter = self.search.filter();
                     self.search_results = self.db.search(id, &filter, LIST_LIMIT)?;
                     self.search.applied = Some(filter);
                     self.search_state = TableState::default();
@@ -988,7 +1008,12 @@ impl App {
             return Ok(());
         }
         let targets = self.targets_for(&entry)?;
-        self.open_rule_picker(entry.path.clone(), targets);
+        let label = entry.path.clone();
+        if entry.is_dir {
+            self.open_group_picker(label, targets);
+        } else {
+            self.open_rule_picker(label, targets);
+        }
         Ok(())
     }
 
@@ -1006,7 +1031,11 @@ impl App {
                 self.top.clone(),
             ),
             Tab::Search => (
-                format!("les {} résultats de recherche", self.search_results.len()),
+                if self.search_results.len() as i64 >= LIST_LIMIT {
+                    format!("les {LIST_LIMIT} premiers résultats de recherche")
+                } else {
+                    format!("les {} résultats de recherche", self.search_results.len())
+                },
                 // « Anc. versions min. » peut valoir 0 : on évite une requête
                 // par fichier sans ancienne version connue.
                 self.search_results
@@ -1020,8 +1049,23 @@ impl App {
         if self.old_scan_blocks_group() {
             return Ok(());
         }
-        self.open_rule_picker(label, targets);
+        self.open_group_picker(label, targets);
         Ok(())
+    }
+
+    /// Un lot écarte les fichiers gardés d'un scan précédent : leur dossier n'a pas été
+    /// relu, ils ont pu en sortir. Choisis un par un, ils restent nettoyables.
+    fn open_group_picker(&mut self, label: String, mut targets: Vec<Entry>) {
+        let total = targets.len();
+        targets.retain(|e| !e.kept);
+        let kept = total - targets.len();
+        self.open_rule_picker(label, targets);
+        // Pendant un scan, open_rule_picker a refusé et dit pourquoi.
+        if kept > 0 && self.scan.is_none() {
+            self.status = format!(
+                "{kept} fichier(s) écarté(s), leur dossier n'a pas pu être relu : r pour rescanner."
+            );
+        }
     }
 
     fn targets_for(&self, entry: &Entry) -> Result<Vec<Entry>> {
@@ -1113,6 +1157,11 @@ impl App {
         let Some(drive_id) = self.drive_id() else {
             return;
         };
+        // L'aperçu a pu rester ouvert toute la nuit : l'âge du scan compte aussi ici.
+        if plan.files_checked > 1 && self.old_scan_blocks_group() {
+            self.overlay = Overlay::None;
+            return;
+        }
         let cancel: Cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancel.clone());
         self.overlay = Overlay::Executing {

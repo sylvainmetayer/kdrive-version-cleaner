@@ -58,6 +58,8 @@ pub struct Entry {
     pub scan_versions: Option<i64>,
     /// `total_size - size` au scan, ajusté comme `scan_versions`.
     pub scan_versions_size: Option<i64>,
+    /// Gardé d'un scan précédent : son dossier n'a pas pu être relu au dernier scan.
+    pub kept: bool,
 }
 
 impl Entry {
@@ -120,7 +122,7 @@ pub struct LogEntry {
 pub const PENDING_NOTE: &str =
     "issue inconnue : kdvc s'est arrêté avant d'inscrire la réponse du serveur";
 
-const ENTRY_COLS: &str = "id, parent_id, name, path, is_dir, size, nb_versions, versions_size, versioned_files, last_modified_at, scan_versions, scan_versions_size";
+const ENTRY_COLS: &str = "id, parent_id, name, path, is_dir, size, nb_versions, versions_size, versioned_files, last_modified_at, scan_versions, scan_versions_size, kept";
 
 fn entry_from_row(r: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
@@ -136,6 +138,7 @@ fn entry_from_row(r: &Row) -> rusqlite::Result<Entry> {
         last_modified_at: r.get(9)?,
         scan_versions: r.get(10)?,
         scan_versions_size: r.get(11)?,
+        kept: r.get(12)?,
     })
 }
 
@@ -201,6 +204,20 @@ impl Db {
             )?;
             tx.commit()?;
         }
+        let has_kept: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('files') WHERE name = 'kept'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_kept {
+            // Un scan partiel d'avant la colonne ne dit pas ce qu'il a gardé : on le refait.
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE files ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+                 UPDATE drives SET scanned_at = NULL WHERE scan_warning IS NOT NULL;",
+            )?;
+            tx.commit()?;
+        }
         Self::move_journal(&conn)?;
         Ok(Self { conn })
     }
@@ -249,6 +266,7 @@ impl Db {
                 size INTEGER NOT NULL, nb_versions INTEGER NOT NULL, versions_size INTEGER NOT NULL,
                 versioned_files INTEGER NOT NULL, last_modified_at INTEGER NOT NULL,
                 scan_versions INTEGER, scan_versions_size INTEGER,
+                kept INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY(drive_id, id));
              CREATE INDEX IF NOT EXISTS files_parent ON files(drive_id, parent_id);
              CREATE INDEX IF NOT EXISTS files_vsize ON files(drive_id, versions_size);
@@ -362,7 +380,7 @@ impl Db {
                         CASE WHEN substr(path, 1, length(?3)) = ?3
                              THEN ?4 || substr(path, length(?3)) ELSE path END,
                         is_dir, size, nb_versions, versions_size, versioned_files, last_modified_at,
-                        scan_versions, scan_versions_size
+                        scan_versions, scan_versions_size, 1
                      FROM files WHERE drive_id = ?1 AND id IN (SELECT id FROM sub)
                         AND id NOT IN (SELECT id FROM kept)",
                     params![drive_id, dir.id, format!("{old}/"), new],
@@ -1059,6 +1077,25 @@ mod tests {
         assert_eq!(db.drive(7).unwrap().unwrap().scanned_at, Some(9));
     }
 
+    /// Cache de la 0.2.1 : un scan partiel y mélangeait contenu relu et gardé.
+    #[test]
+    fn old_partial_scan_is_redone_and_a_full_one_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = DbPaths::in_dir(dir.path());
+        drop(Db::open(&path).unwrap());
+        Connection::open(&path.cache)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE files DROP COLUMN kept;
+                 INSERT INTO drives(id, name, scanned_at, scan_warning)
+                 VALUES (7, 'partiel', 5, '/Docs (403)'), (8, 'complet', 5, NULL);",
+            )
+            .unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.drive(7).unwrap().unwrap().scanned_at, None);
+        assert_eq!(db.drive(8).unwrap().unwrap().scanned_at, Some(5));
+    }
+
     #[test]
     fn queries() {
         let db = sample();
@@ -1085,6 +1122,7 @@ mod tests {
             last_modified_at: 0,
             scan_versions: None,
             scan_versions_size: None,
+            kept: false,
         };
         assert_eq!(db.versioned_descendants(7, &root).unwrap().len(), 3);
         // Un dossier qui ne diffère que par la casse n'est pas un descendant.
@@ -1127,7 +1165,8 @@ mod tests {
         db.replace_tree(7, &files, &[failed(10, "/Docs (403)")], 2)
             .unwrap();
         // Contenu de /Docs conservé, agrégats recalculés, avertissement mémorisé.
-        assert!(db.entry(7, 21).unwrap().is_some());
+        assert!(db.entry(7, 21).unwrap().unwrap().kept);
+        assert!(!db.entry(7, 22).unwrap().unwrap().kept);
         assert_eq!(db.entry(7, 10).unwrap().unwrap().versions_size, 370);
         assert!(db.cached_versions(7, 21, 0).unwrap().is_some());
         let d = db.drive(7).unwrap().unwrap();
