@@ -1194,3 +1194,36 @@ async fn unauthorized_reread_of_an_old_plan_stops_the_batch() {
     assert!(stopped.contains("HTTP 401"), "{stopped}");
     assert_eq!(gets(&server).await, 1);
 }
+
+/// Token révoqué : l'aperçu s'arrête au premier refus, sans une requête par fichier.
+#[tokio::test]
+async fn unauthorized_stops_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = DbPaths::in_dir(dir.path());
+    let db = seed(&db_path);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let targets = vec![
+        db.entry(DRIVE, 20).unwrap().unwrap(),
+        db.entry(DRIVE, 30).unwrap().unwrap(),
+    ];
+    let (tx, mut rx) = unbounded_channel();
+    let rule = Rule::AllButCurrent;
+    cleaner::prepare(
+        client(&server),
+        db_path,
+        DRIVE,
+        targets,
+        rule,
+        tx,
+        no_cancel(),
+    )
+    .await;
+    let err = wait_prepare(&mut rx).await.unwrap_err();
+    assert!(err.contains("401"), "{err}");
+    server.verify().await;
+}

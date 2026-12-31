@@ -93,7 +93,7 @@ kdvc --account 123456   # token sans scope « accounts »
 | 5 Journal | Historique des suppressions (`e` pour l'exporter en CSV) |
 
 Pour nettoyer :
-1. Appuyez sur `c` pour l'élément sélectionné (fichier ou dossier), ou sur `C` pour tout le dossier, tout le top ou tous les résultats de recherche. Pour un dossier ou un lot, le scan doit dater de moins de 24 heures : un fichier déplacé depuis y figurerait encore.
+1. Appuyez sur `c` pour l'élément sélectionné (fichier ou dossier), ou sur `C` pour tout le dossier, tout le top ou tous les résultats de recherche. Pour un dossier ou un lot, le scan doit dater de moins de 24 heures : un fichier déplacé depuis y figurerait encore. Un lot écarte aussi, en le disant, les fichiers d'un dossier que le dernier scan n'a pas pu relire.
 2. Choisissez une règle :
    - garder les N dernières versions ;
    - supprimer les versions créées il y a plus de X jours. C'est l'âge de la version qui compte, pas la date de son remplacement : si un fichier inchangé depuis deux ans est écrasé par erreur hier, sa bonne version a deux ans et serait supprimée ;

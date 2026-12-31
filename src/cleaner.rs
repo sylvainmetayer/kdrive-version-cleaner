@@ -133,6 +133,8 @@ pub async fn prepare(
             let listed_at = crate::now();
             let versions = match fetch_versions(&client, &mut db, drive_id, entry.id).await {
                 Ok(v) => v,
+                // Token refusé : les fichiers suivants le seraient aussi, un par seconde.
+                Err(e) if is_unauthorized(&e) => return Err(e),
                 Err(e) => {
                     plan.errors.push(format!("{} : {e:#}", entry.path));
                     continue;

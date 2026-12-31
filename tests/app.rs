@@ -8,6 +8,7 @@ use common::*;
 use kdvc::api::Drive;
 use kdvc::app::{App, Overlay, Tab};
 use kdvc::cleaner::{Plan, PlannedDeletion};
+use kdvc::db::FailedDir;
 use kdvc::events::AppEvent;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -530,4 +531,200 @@ async fn preview_keeps_the_file_name_on_a_narrow_terminal() {
     let scan = kdvc::ui::fmt_date(h.app.drive.as_ref().unwrap().scanned_at.unwrap());
     assert!(screen.contains(&format!("au scan du {scan})")), "{screen}");
     assert!(screen.contains("libère 1000 o"), "{screen}");
+}
+
+/// Rescan où /Docs n'a pas répondu : budget.xlsx y est gardé du scan précédent.
+fn rescan_without_docs(h: &mut Harness) {
+    let seen = [
+        file(10, 1, "Docs", 0, None),
+        file(30, 1, "notes.md", 100, Some((2, 200))),
+    ];
+    let failed = [FailedDir {
+        id: 10,
+        label: "/Docs (403)".into(),
+    }];
+    h.app
+        .db
+        .replace_tree(DRIVE, &seen, &failed, kdvc::now())
+        .unwrap();
+    h.app.refresh().unwrap();
+}
+
+#[tokio::test]
+async fn group_cleanup_skips_files_kept_from_an_older_scan() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    rescan_without_docs(&mut h);
+
+    // Tout le drive : /notes.md (relu) reste, budget.xlsx (gardé) est écarté, et c'est dit.
+    h.key(KeyCode::Char('2'));
+    h.key(KeyCode::Char('C'));
+    let Overlay::RulePicker(p) = &h.app.overlay else {
+        panic!("{}", h.app.status)
+    };
+    assert_eq!(p.targets.iter().map(|e| e.id).collect::<Vec<_>>(), [30]);
+    assert!(h.screen().contains("1 fichier(s) écarté(s)"));
+    h.key(KeyCode::Esc);
+
+    // Le dossier non relu seul : rien à nettoyer ensemble, le message dit pourquoi.
+    h.key(KeyCode::Char('c'));
+    assert!(matches!(h.app.overlay, Overlay::None));
+    assert!(h.app.status.contains("écarté(s)"), "{}", h.app.status);
+    // Le fichier choisi seul reste permis.
+    h.key(KeyCode::Enter);
+    h.key(KeyCode::Char('c'));
+    assert!(matches!(h.app.overlay, Overlay::RulePicker(_)));
+}
+
+#[tokio::test]
+async fn unreadable_number_does_not_widen_the_search() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.key(KeyCode::Char('4'));
+    h.key(KeyCode::Char('/'));
+    h.key(KeyCode::Tab);
+    h.key(KeyCode::Tab);
+    h.type_str("10,,5");
+    h.key(KeyCode::Enter);
+    assert!(h.app.status.contains("illisible"), "{}", h.app.status);
+    assert!(h.app.search.editing && h.app.search.applied.is_none());
+    assert!(h.app.search_results.is_empty());
+}
+
+#[tokio::test]
+async fn interrupted_warning_survives_a_scan() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app
+        .db
+        .log_intent(&kdvc::db::LogEntry {
+            ts: kdvc::now(),
+            drive_id: DRIVE,
+            file_id: 30,
+            path: "/notes.md".into(),
+            version_id: 30,
+            version_created_at: 0,
+            size: 40,
+            ok: false,
+            error: None,
+            pending: true,
+        })
+        .unwrap();
+    h.app.select_drive(DRIVE, true).unwrap();
+    assert!(h.app.scan.is_some());
+    assert!(h.screen().contains("interrompue(s)"), "pendant le scan");
+    h.app.on_app_event(AppEvent::ScanDone(Ok(vec![]))).unwrap();
+    assert!(
+        h.app.status.contains("interrompue(s)") && h.app.status.contains("Scan terminé"),
+        "{}",
+        h.app.status
+    );
+    // Redit une seule fois.
+    h.app.on_app_event(AppEvent::ScanDone(Ok(vec![]))).unwrap();
+    assert!(!h.app.status.contains("interrompue(s)"));
+}
+
+fn preview_of(items: Vec<PlannedDeletion>) -> Overlay {
+    Overlay::Preview {
+        plan: Plan {
+            files_affected: items.len(),
+            files_checked: items.len(),
+            items,
+            ..Default::default()
+        },
+        state: Default::default(),
+    }
+}
+
+fn planned(path: String) -> PlannedDeletion {
+    PlannedDeletion {
+        file_id: 20,
+        path,
+        version_id: 2,
+        created_at: 1,
+        size: 1000,
+        listed_at: kdvc::now(),
+    }
+}
+
+#[tokio::test]
+async fn preview_shows_a_file_name_with_control_characters_in_full() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.app.overlay = preview_of(vec![
+        planned("/D/bilan.xlsx\n-brouillon".into()),
+        planned("/D/a\u{202e}fdp.exe".into()),
+    ]);
+    let s = h.screen();
+    assert!(s.contains("/D/bilan.xlsx\u{fffd}-brouillon"), "{s}");
+    assert!(s.contains("/D/a\u{fffd}fdp.exe"), "{s}");
+}
+
+#[tokio::test]
+async fn long_preview_draws_the_visible_rows_wherever_the_cursor_is() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.app.overlay = preview_of((0..2000).map(|i| planned(format!("/D/f{i:04}"))).collect());
+    assert!(h.screen().contains("/D/f0000"));
+    h.key(KeyCode::End);
+    let s = h.screen();
+    assert!(s.contains("/D/f1999") && s.contains("/D/f1980"), "{s}");
+    h.key(KeyCode::Home);
+    let s = h.screen();
+    assert!(s.contains("/D/f0000") && s.contains("/D/f0020"), "{s}");
+}
+
+/// `key` ouvre le nettoyage depuis l'explorateur ; l'aperçu reste ouvert deux jours.
+async fn confirm_two_days_later(keys: &[KeyCode]) -> Harness {
+    let server = MockServer::start().await;
+    mock_versions(&server, 20, budget_versions()).await;
+    let mut h = Harness::new(&server, 1);
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.key(KeyCode::Char('2'));
+    for k in keys {
+        h.key(*k);
+    }
+    h.key(KeyCode::Enter);
+    h.pump(|e| matches!(e, AppEvent::PrepareDone(_))).await;
+    assert!(matches!(&h.app.overlay, Overlay::Preview { plan, .. } if plan.files_checked == 1));
+    h.app.drive.as_mut().unwrap().scanned_at = Some(kdvc::now() - 2 * 86_400);
+    h.key(KeyCode::Enter);
+    h.type_str("oui");
+    h.key(KeyCode::Enter);
+    h
+}
+
+#[tokio::test]
+async fn preview_left_open_past_a_day_is_not_executed() {
+    // Un dossier, même à un seul fichier versionné, est un lot.
+    let h = confirm_two_days_later(&[KeyCode::Char('c')]).await;
+    assert!(matches!(h.app.overlay, Overlay::None));
+    assert!(h.app.status.contains("rescanner"), "{}", h.app.status);
+    // Le même fichier choisi seul reste permis.
+    let h = confirm_two_days_later(&[KeyCode::Enter, KeyCode::Char('c')]).await;
+    assert!(matches!(h.app.overlay, Overlay::Executing { .. }));
+}
+
+#[tokio::test]
+async fn truncated_search_says_so() {
+    let server = MockServer::start().await;
+    let mut h = Harness::new(&server, 1);
+    let files: Vec<_> = (100..601)
+        .map(|i| file(i, 1, &format!("f{i}"), 10, Some((1, 20))))
+        .collect();
+    h.app
+        .db
+        .replace_tree(DRIVE, &files, &[], kdvc::now())
+        .unwrap();
+    h.app.select_drive(DRIVE, false).unwrap();
+    h.key(KeyCode::Char('4'));
+    h.key(KeyCode::Char('/'));
+    h.key(KeyCode::Enter);
+    assert!(h.screen().contains("Résultats (500 premiers)"));
+    h.key(KeyCode::Char('C'));
+    assert!(h.screen().contains("les 500 premiers résultats"));
 }

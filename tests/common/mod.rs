@@ -18,7 +18,13 @@ pub fn client(server: &MockServer) -> Client {
     Client::with_options("tok".into(), server.uri(), Duration::ZERO).unwrap()
 }
 
-fn file(id: i64, parent: i64, name: &str, size: i64, versions: Option<(i64, i64)>) -> RemoteFile {
+pub fn file(
+    id: i64,
+    parent: i64,
+    name: &str,
+    size: i64,
+    versions: Option<(i64, i64)>,
+) -> RemoteFile {
     RemoteFile {
         id,
         name: name.into(),
