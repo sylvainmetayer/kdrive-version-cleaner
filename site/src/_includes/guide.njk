@@ -1,12 +1,15 @@
 ---
 layout: base.njk
 ---
+{%- set en = lang == "en" -%}
+{%- set guides = collections.guidesEn if en else collections.guides -%}
+{%- set accueil = "/en/" if en else "/" %}
 <article class="container guide">
   <header class="guide__tete">
-    <nav class="fil" aria-label="Fil d'Ariane"><ol><li><a href="/">kdvc</a></li><li aria-current="page">{{ court }}</li></ol></nav>
+    <nav class="fil" aria-label="{{ "Breadcrumb" if en else "Fil d'Ariane" }}"><ol><li><a href="{{ accueil }}">kdvc</a></li><li aria-current="page">{{ court }}</li></ol></nav>
     <h1 class="display-s">{{ h1 }}</h1>
     <p class="lead">{{ chapo }}</p>
-    <p class="guide__date">Mis à jour le <time datetime="{{ maj | dateIso }}">{{ maj | dateLongue }}</time></p>
+    <p class="guide__date">{{ "Updated" if en else "Mis à jour le" }} <time datetime="{{ maj | dateIso }}">{{ maj | dateLongue(lang) }}</time></p>
   </header>
   <div class="guide__corps">
     <div class="prose">
@@ -15,16 +18,16 @@ layout: base.njk
     <aside class="guide__cote">
       <div class="cut guide__outil">
         <h2 class="guide__titre" id="outil">kdvc</h2>
-        <p>L'outil gratuit qui montre et supprime les anciennes versions d'un kDrive.</p>
-        <a class="key key--primary" href="/#telecharger">Télécharger kdvc</a>
+        <p>{{ "The free tool that shows and deletes the old versions on a kDrive." if en else "L'outil gratuit qui montre et supprime les anciennes versions d'un kDrive." }}</p>
+        <a class="key key--primary" href="{{ accueil }}#{{ "download" if en else "telecharger" }}">{{ "Download kdvc" if en else "Télécharger kdvc" }}</a>
       </div>
-      <nav aria-label="Autres guides">
+      {% if guides.length > 1 %}<nav aria-label="Autres guides">
         <ul class="guide__autres">
-          {%- for g in collections.guides %}{% if g.url != page.url %}
+          {%- for g in guides %}{% if g.url != page.url %}
           <li><a href="{{ g.url }}">{{ g.data.court }}</a></li>
           {%- endif %}{% endfor %}
         </ul>
-      </nav>
+      </nav>{% endif %}
     </aside>
   </div>
 </article>

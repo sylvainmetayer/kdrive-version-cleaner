@@ -6,6 +6,7 @@ court: Supprimer les versions
 description: "Supprimer l'historique des versions sur kDrive : fichier par fichier dans l'interface web, ou par dossier et par règle avec kdvc, un outil gratuit."
 chapo: "Pour quelques fichiers, l'interface web suffit. Pour un dossier entier ou une règle, utilisez kdvc."
 resume: L'interface web pour un fichier, kdvc pour un dossier ou une règle.
+autre: /en/delete-old-versions-kdrive/
 maj: 2026-12-27
 ---
 ## Depuis l'interface web, fichier par fichier

@@ -1,0 +1,92 @@
+---
+layout: base.njk
+permalink: /en/
+autre: /
+title: "Clean up old file versions on your kDrive with kdvc"
+h1: Clean up the old versions on your kDrive
+description: "kdvc shows how much space old versions of your Infomaniak kDrive files take up, then deletes them by your rule, after a preview. Free and open source."
+maj: 2027-01-01
+---
+<section class="hero">
+  <div class="container hero__in">
+    <div class="hero__texte">
+      <h1>{{ h1 }}</h1>
+      <p class="lead">A free tool that shows how much they weigh, then deletes them by your rule.</p>
+      <div class="actes">
+        <a class="key key--primary" href="#download">Download kdvc</a>
+        <a class="key" href="/en/delete-old-versions-kdrive/">How to delete old versions</a>
+      </div>
+    </div>
+    {% champ lang %}
+  </div>
+</section>
+
+<section class="montre">
+  <div class="container">
+    <div class="tete">
+      <h2>The files that weigh the most</h2>
+      <p class="lead">kdvc goes through your drive and ranks files by the weight of their old versions. Its interface is in French only; this page translates what you need.</p>
+    </div>
+    {% ecran "top", "Top files tab of kdvc: a virtual machine comes first with 14 old versions weighing 79.5 GB, ahead of a notes archive at 33.7 GB and an InDesign catalogue at 23.2 GB.", "The “Top fichiers” (top files) tab in a terminal, on a sample drive.", "en" %}
+  </div>
+</section>
+
+<section class="graphite preuve">
+  <div class="container">
+    <div class="tete tete--duo">
+      <h2>Nothing goes without your “oui”</h2>
+      <p class="lead">kdvc reads the list again from Infomaniak, shows you each version, then waits for you to type “oui” (yes).</p>
+    </div>
+    {% ecran "apercu", "Preview before a cleanup in kdvc: the rule keeps the last 5 versions, 71 versions would be deleted in 3 files and 86.0 GB freed. The title states that nothing has been deleted yet.", "The preview. Enter leads to the confirmation, where you type “oui”.", "en" %}
+    <dl class="garde">
+      <div><dt>The current version stays</dt><dd>If the list received looks doubtful, kdvc keeps one more version.</dd></div>
+      <div><dt>So do the versions you kept</dt><dd>Those marked to be kept indefinitely in kDrive are left out.</dd></div>
+      <div><dt>A log you can export as CSV</dt><dd>Each deletion is written to it before being sent.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="compare">
+  <div class="container">
+    <div class="tete">
+      <h2>What kdvc adds to kDrive</h2>
+    </div>
+    <table>
+      <thead><tr><th scope="col">For old versions</th><th scope="col">kDrive web interface</th><th scope="col">kdvc</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Delete a single one</th><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">All those of a file</th><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Keep the last 5</th><td>Not documented</td><td>Yes</td></tr>
+        <tr><th scope="row">Those older than 30 days</th><td>Not documented</td><td>Yes</td></tr>
+        <tr><th scope="row">A whole folder, with a preview</th><td>Not documented</td><td>Yes</td></tr>
+      </tbody>
+    </table>
+    <p class="petit">According to <a href="https://www.infomaniak.com/en/support/faq/2384/kdrive-view-version-history-and-restore-an-office-file-to-a-previous-version">Infomaniak's help</a>, read in January 2027.</p>
+  </div>
+</section>
+
+<section class="offre">
+  <div class="container">
+    <h2 class="offre__phrase">On the free my kSuite plan, versions do not count towards your storage: kdvc frees nothing there.</h2>
+    <p class="lead">Infomaniak <a href="https://www.infomaniak.com/en/support/faq/2487/my-ksuite-check-your-kdrive-storage-usage-and-free-up-space">says so in its help</a>. On the other plans, its general help on storage says that they do count.</p>
+  </div>
+</section>
+
+<section class="telecharger" id="download">
+  <div class="container telecharger__in">
+    <div class="telecharger__texte">
+      <h2>Download kdvc {{ site.version }}</h2>
+      <p class="lead">A single file to run in a terminal, and an Infomaniak API token to create.</p>
+      <a class="key" href="/en/delete-old-versions-kdrive/#install-kdvc">Install it</a>
+      <div class="telecharger__mise">
+        <p>With <a href="https://mise.jdx.dev">mise</a>:</p>
+        {% set commande = "mise use -g github:sylvainmetayer/kdrive-version-cleaner" %}{% include "commande.njk" %}
+      </div>
+    </div>
+    <ul class="paquets">
+      {%- for t in site.telechargements %}
+      <li><span class="paquets__nom">{{ t.systeme }}</span><span class="paquets__machine">{{ t.machineEn }}</span><a href="{{ t.url }}" download>Download<span class="visually-hidden"> kdvc for {{ t.systeme }}</span> <span class="mono">.{{ t.format }}</span></a></li>
+      {%- endfor %}
+    </ul>
+  </div>
+</section>

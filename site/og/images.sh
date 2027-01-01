@@ -7,9 +7,10 @@ srv=$!
 trap 'kill $srv' EXIT
 sleep 1
 mkdir -p src/og
-for page in src/index.njk src/guides/*.md; do
+for page in src/index.njk src/guides/*.md src/en/index.njk src/en/*.md; do
   nom=$(basename "${page%.*}")
-  [ "$nom" = index ] && nom=accueil
+  [ "$page" = src/index.njk ] && nom=accueil
+  [ "$page" = src/en/index.njk ] && nom=en
   titre=$(sed -n 's/^h1: //p' "$page" | python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read().strip().replace("\x27", "’")))')
   profil=$(mktemp -d)
   MOZ_HEADLESS=1 firefox --headless --no-remote --profile "$profil" --window-size 1200,630 \

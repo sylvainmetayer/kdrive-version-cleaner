@@ -9,7 +9,8 @@ const racine = join(import.meta.dirname, '..');
 const lire = (f) => readFileSync(join(racine, f), 'utf8');
 const URL_SITE = 'https://kdvc.sylvain.dev';
 const chemins = ['/', '/liberer-espace-kdrive/', '/supprimer-anciennes-versions-kdrive/', '/installer-kdvc/', '/kdrive-ligne-de-commande/'];
-const pages = Object.fromEntries(chemins.map((c) => [c, lire(`_site${c}index.html`)]));
+const anglais = ['/en/', '/en/delete-old-versions-kdrive/'];
+const pages = Object.fromEntries([...chemins, ...anglais].map((c) => [c, lire(`_site${c}index.html`)]));
 const un = (html, re) => re.exec(html)?.[1].replaceAll('&#39;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&');
 const meta = (html, cle) => un(html, new RegExp(`<meta (?:property|name)="${cle}" content="([^"]*)"`));
 
@@ -29,6 +30,17 @@ test('titre, description, canonical et h1 : présents, uniques, de bonne longueu
   }
 });
 
+test('pages anglaises : langue, hreflang réciproques et textes traduits', () => {
+  for (const [fr, en] of [['/', '/en/'], ['/supprimer-anciennes-versions-kdrive/', '/en/delete-old-versions-kdrive/']]) {
+    assert.match(pages[en], /<html lang="en">/);
+    for (const c of [fr, en]) {
+      for (const [l, u] of [['fr', fr], ['en', en], ['x-default', fr]]) assert.ok(pages[c].includes(`<link rel="alternate" hreflang="${l}" href="${URL_SITE}${u}">`), `${c} : hreflang ${l}`);
+    }
+    assert.doesNotMatch(pages[en], /Télécharger|Mis à jour|Aller au contenu|undefined/, en);
+  }
+  assert.doesNotMatch(pages['/installer-kdvc/'], /hreflang="x-default"/);
+});
+
 test('niveaux de titres sans saut', () => {
   for (const [c, html] of Object.entries(pages)) {
     let avant = 0;
@@ -45,13 +57,13 @@ test('liens internes, ancres et ressources existent ; chaque guide est lié depu
       if (fichier) assert.ok(existsSync(join(racine, fichier)), `${c} : ${url}`);
       if (ancre) assert.match(fichier ? lire(fichier) : html, new RegExp(`\\sid="${ancre}"`), `${c} : ${url}`);
     }
-    for (const guide of chemins.slice(1)) assert.ok(html.includes(`href="${guide}"`), `${c} sans lien vers ${guide}`);
+    for (const guide of (c.startsWith('/en/') ? anglais : chemins).slice(1)) assert.ok(html.includes(`href="${guide}"`), `${c} sans lien vers ${guide}`);
   }
 });
 
 test('sitemap et robots', () => {
   const locs = [...lire('_site/sitemap.xml').matchAll(/<loc>(.*?)<\/loc><lastmod>\d{4}-\d\d-\d\d<\/lastmod>/g)].map((m) => m[1]);
-  assert.deepEqual(locs.sort(), chemins.map((c) => URL_SITE + c).sort());
+  assert.deepEqual(locs.sort(), [...chemins, ...anglais].map((c) => URL_SITE + c).sort());
   assert.match(lire('_site/robots.txt'), /^Sitemap: https:\/\/kdvc\.sylvain\.dev\/sitemap\.xml$/m);
   assert.match(lire('_site/404.html'), /<meta name="robots" content="noindex">/);
 });
@@ -60,7 +72,7 @@ test('données structurées valides, sans note ni avis', () => {
   for (const [c, html] of Object.entries(pages)) {
     const graphe = JSON.parse(un(html, /<script type="application\/ld\+json">(.*?)<\/script>/s))['@graph'];
     const types = graphe.map((n) => n['@type']);
-    assert.deepEqual(types, c === '/' ? ['Person', 'WebSite', 'SoftwareApplication'] : ['Person', 'TechArticle', 'BreadcrumbList']);
+    assert.deepEqual(types, c === '/' || c === '/en/' ? ['Person', 'WebSite', 'SoftwareApplication'] : ['Person', 'TechArticle', 'BreadcrumbList']);
     assert.doesNotMatch(JSON.stringify(graphe), /aggregateRating|"review"/i);
   }
 });
