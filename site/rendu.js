@@ -49,9 +49,9 @@ const TRAMES = [['#', 4], ['*', 4], ['+', 3], ['=', 3], ['-', 2], [':', 2]];
 const span = (classe, texte) => `<tspan class="${classe}">${texte}</tspan>`;
 
 /** Une bande par fichier : la version courante à droite, les anciennes vers la gauche, de plus en plus pâles. */
-function bande({ nom, anciennes }, gardees) {
+function bande({ nom, anciennes }, gardees, mot) {
   const restantes = Math.min(anciennes, gardees - 1);
-  const titre = `${nom}  ${restantes} anciennes`;
+  const titre = `${nom}  ${restantes} ${mot}`;
   const pas = Math.floor((COLONNES - 8) / anciennes);
   let ligne = ' '.repeat(COLONNES - 7 - anciennes * pas);
   for (let i = anciennes - 1; i >= 0; i--) {
@@ -62,13 +62,19 @@ function bande({ nom, anciennes }, gardees) {
   return [' '.repeat(COLONNES - titre.length) + span('nom', titre), ligne, ligne, ''];
 }
 
+const TEXTES_CHAMP = {
+  fr: { anciennes: 'anciennes', regle: (n) => ` garder les ${n} dernières versions ` },
+  en: { anciennes: 'old', regle: (n) => ` keep the last ${n} versions ` },
+};
+
 /** Dessin du haut de page, sur une grille de 8 x 16 : trois fichiers avant la règle, puis après. */
-export function champ(fichiers, garder) {
-  const regle = ` garder les ${garder} dernières versions `;
+export function champ(fichiers, garder, lang = 'fr') {
+  const mot = TEXTES_CHAMP[lang].anciennes;
+  const regle = TEXTES_CHAMP[lang].regle(garder);
   const lignes = [
-    ...fichiers.flatMap((f) => bande(f, Infinity)),
+    ...fichiers.flatMap((f) => bande(f, Infinity, mot)),
     span('coupe', `${'─'.repeat(COLONNES - regle.length - 7)}${regle}───────`), '',
-    ...fichiers.flatMap((f) => bande(f, garder)),
+    ...fichiers.flatMap((f) => bande(f, garder, mot)),
   ].slice(0, -1);
   const textes = lignes.map((l, i) => (l ? `<text y="${i * 16 + 12}">${l}</text>` : '')).join('');
   return `<svg class="champ" viewBox="0 0 ${COLONNES * 8} ${lignes.length * 16}" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">${textes}</svg>`;

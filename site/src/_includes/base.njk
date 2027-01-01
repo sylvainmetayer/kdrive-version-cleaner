@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="fr">
+{%- set en = lang == "en" -%}
+{%- set guides = collections.guidesEn if en else collections.guides -%}
+{%- set accueil = "/en/" if en else "/" %}
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,9 +10,12 @@
 <meta name="description" content="{{ description }}">
 {% if noindex %}<meta name="robots" content="noindex">
 {% else %}<link rel="canonical" href="{{ site.url }}{{ page.url }}">
-<meta property="og:type" content="{{ 'article' if ordre else 'website' }}">
+{% if autre %}<link rel="alternate" hreflang="{{ lang }}" href="{{ site.url }}{{ page.url }}">
+<link rel="alternate" hreflang="{{ "fr" if en else "en" }}" href="{{ site.url }}{{ autre }}">
+<link rel="alternate" hreflang="x-default" href="{{ site.url }}{{ autre if en else page.url }}">
+{% endif %}<meta property="og:type" content="{{ 'article' if ordre else 'website' }}">
 <meta property="og:site_name" content="kdvc">
-<meta property="og:locale" content="fr_FR">
+<meta property="og:locale" content="{{ "en_GB" if en else "fr_FR" }}">
 <meta property="og:title" content="{{ title }}">
 <meta property="og:description" content="{{ description }}">
 <meta property="og:url" content="{{ site.url }}{{ page.url }}">
@@ -34,14 +40,18 @@
 {% if not noindex %}{% include "donnees.njk" %}{% endif %}
 </head>
 <body>
-<a class="skip" href="#contenu">Aller au contenu</a>
+<a class="skip" href="#contenu">{{ "Skip to content" if en else "Aller au contenu" }}</a>
 <header class="bar">
   <div class="container bar__in">
-    <a class="wordmark" href="/" aria-label="kdvc, accueil">kdvc</a>
-    <nav class="bar__nav" aria-label="Navigation principale">
-      <a href="/#guides">Guides</a>
+    <a class="wordmark" href="{{ accueil }}" aria-label="kdvc, {{ "home" if en else "accueil" }}">kdvc</a>
+    <nav class="bar__nav" aria-label="{{ "Main navigation" if en else "Navigation principale" }}">
+      {% if en %}<a href="/en/delete-old-versions-kdrive/">Guide</a>
+      <a href="/en/delete-old-versions-kdrive/#install-kdvc">Install</a>
+      <a href="{{ site.repo }}">Source code</a>
+      <a href="{{ autre }}" hreflang="fr" lang="fr">Français</a>{% else %}<a href="/#guides">Guides</a>
       <a href="/installer-kdvc/">Installer</a>
       <a href="{{ site.repo }}">Code source</a>
+      <a href="{{ autre or "/en/" }}" hreflang="en" lang="en">English</a>{% endif %}
     </nav>
   </div>
 </header>
@@ -50,9 +60,9 @@
 </main>
 <footer class="pied">
   <div class="container pied__in">
-    <p class="pied__texte"><strong>kdvc est un projet indépendant, sans lien avec Infomaniak.</strong> kDrive et my kSuite sont des services d'Infomaniak. L'outil est écrit par <a href="{{ site.author.url }}">{{ site.author.name }}</a>, gratuit et publié sous <a href="{{ site.repo }}/blob/main/LICENSE">licence MIT</a>. Un problème ? <a href="{{ site.repo }}/issues">Signalez-le sur GitHub</a>. Ce site ne dépose aucun cookie et ne mesure pas votre visite ; il est hébergé par Cloudflare Pages.</p>
+    {% if en %}<p class="pied__texte"><strong>kdvc is an independent project, not affiliated with Infomaniak.</strong> kDrive and my kSuite are Infomaniak services. The tool is written by <a href="{{ site.author.url }}en/">{{ site.author.name }}</a>, free and published under the <a href="{{ site.repo }}/blob/main/LICENSE">MIT licence</a>. Something wrong? <a href="{{ site.repo }}/issues">Report it on GitHub</a>. This site sets no cookies and does not track your visit; it is hosted by Cloudflare Pages.</p>{% else %}<p class="pied__texte"><strong>kdvc est un projet indépendant, sans lien avec Infomaniak.</strong> kDrive et my kSuite sont des services d'Infomaniak. L'outil est écrit par <a href="{{ site.author.url }}">{{ site.author.name }}</a>, gratuit et publié sous <a href="{{ site.repo }}/blob/main/LICENSE">licence MIT</a>. Un problème ? <a href="{{ site.repo }}/issues">Signalez-le sur GitHub</a>. Ce site ne dépose aucun cookie et ne mesure pas votre visite ; il est hébergé par Cloudflare Pages.</p>{% endif %}
     <ul class="pied__liens">
-      {%- for g in collections.guides %}
+      {%- for g in guides %}
       <li><a href="{{ g.url }}">{{ g.data.court }}</a></li>
       {%- endfor %}
     </ul>

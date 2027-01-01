@@ -169,6 +169,7 @@ kbd { display: inline-block; padding: 0 0.45em; border: var(--rule-hair) solid v
   .paquets a { grid-row: 1 / 3; grid-column: 2; }
   .compare tbody th, .compare td { font-size: var(--text-md); }
   th, td { padding-right: var(--space-sm); }
-  .commande { flex-wrap: wrap; }
+  .commande, .bar__in { flex-wrap: wrap; }
+  .bar__in { row-gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .key { transition: none; } }
