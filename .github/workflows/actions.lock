@@ -18,7 +18,7 @@ workflows:
         - 'embarkstudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa'
         - 'sonarsource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
-        - 'taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519'
+        - 'taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b'
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -108,8 +108,8 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519':
-        ref: 'v2.90.5'
-        commit: 'sha1-ab49d3c64680143e184118bed66a46419fc15519'
+    'taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b':
+        ref: 'v2.91.15'
+        commit: 'sha1-3e258e9f8bebcb4a8b78db183a4c155b8469827b'
         owner_id: 43724913
         repo_id: 442947557
