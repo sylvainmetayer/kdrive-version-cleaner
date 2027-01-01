@@ -120,11 +120,12 @@ async fn prepare_manual_ignores_protected_and_reports_errors() {
     let db = seed(&db_path);
     let server = MockServer::start().await;
     mock_versions(&server, 20, budget_versions()).await;
-    // notes.md : pas de mock → 404 → erreur signalée, fichier ignoré.
+    // notes.md : pas de mock → 404 → erreur signalée, fichier ignoré. Placé en
+    // premier : les fichiers suivants doivent quand même être examinés.
 
     let targets = vec![
-        db.entry(DRIVE, 20).unwrap().unwrap(),
         db.entry(DRIVE, 30).unwrap().unwrap(),
+        db.entry(DRIVE, 20).unwrap().unwrap(),
     ];
     let (tx, mut rx) = unbounded_channel();
     cleaner::prepare(
@@ -143,6 +144,7 @@ async fn prepare_manual_ignores_protected_and_reports_errors() {
         plan.items.iter().map(|i| i.version_id).collect::<Vec<_>>(),
         vec![4]
     );
+    assert_eq!((plan.files_checked, plan.files_affected), (1, 1));
     assert_eq!(plan.errors.len(), 1);
     assert!(plan.errors[0].contains("/notes.md"), "{:?}", plan.errors);
 }

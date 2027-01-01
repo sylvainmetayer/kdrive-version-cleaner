@@ -228,6 +228,9 @@ mod tests {
         assert_eq!(ids(&out), vec![4, 3, 2, 1]);
         let out = select_versions(&[v(1, 100)], scan_one(), &Rule::AllButCurrent, NOW);
         assert_eq!(ids(&out), vec![1]);
+        // Un fichier courant d'un seul octet suffit à conclure ; seul un vide ne prouve rien.
+        let tiny = scan_five().map(|s| ScanVersions { file_size: 1, ..s });
+        assert_eq!(current_version_id(&five(), tiny), None);
     }
 
     fn scan_one() -> Option<ScanVersions> {
